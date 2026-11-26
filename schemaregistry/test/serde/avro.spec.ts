@@ -2647,6 +2647,86 @@ describe('AvroSerializer', () => {
     await expect(deser.deserialize(topic, bytes)).rejects.toThrow('test-cel')
   })
 
+  it('variant encryption with migration', async () => {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    await client.updateConfig(subject, {
+      compatibilityGroup: 'application.version'
+    })
+    let encRule: Rule = {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags: ['PII'],
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+    const userSchema = (sizeField: string) => `{"type": "record", "name": "User",
+      "namespace": "example.avro", "fields": [
+      {"name": "payload", "confluent:tags": ["PII"], "type": ${variantType}},
+      {"name": "${sizeField}", "type": "int"}]}`
+    await client.register(subject, {
+      schemaType: 'AVRO',
+      schema: userSchema('size'),
+      metadata: {properties: {'application.version': 'v1'}},
+      ruleSet: {domainRules: [encRule]},
+    }, false)
+    await client.register(subject, {
+      schemaType: 'AVRO',
+      schema: userSchema('height'),
+      metadata: {properties: {'application.version': 'v2'}},
+      ruleSet: {
+        domainRules: [encRule],
+        migrationRules: [{
+          name: 'up',
+          kind: 'TRANSFORM',
+          mode: RuleMode.UPGRADE,
+          type: 'JSONATA',
+          expr: "$merge([$sift($, function($v, $k) {$k != 'size'}), {'height': $.'size'}])",
+        }, {
+          name: 'down',
+          kind: 'TRANSFORM',
+          mode: RuleMode.DOWNGRADE,
+          type: 'JSONATA',
+          expr: "$merge([$sift($, function($v, $k) {$k != 'height'}), {'size': $.'height'}])",
+        }],
+      },
+    }, false)
+
+    let ser = new AvroSerializer(client, SerdeType.VALUE, {
+      useLatestWithMetadata: {'application.version': 'v1'},
+      ruleConfig: {secret: 'mysecret'},
+    })
+    let dekClient = fieldEncryptionExecutor.executor.client!
+    const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
+    let bytes: Buffer
+    try {
+      bytes = await ser.serialize(topic, {payload: newVariant(), size: 123})
+      // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
+      expect(encrypt.mock.contexts
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(2)
+    } finally {
+      encrypt.mockRestore()
+    }
+
+    let deser = new AvroDeserializer(client, SerdeType.VALUE, {
+      useLatestWithMetadata: {'application.version': 'v2'},
+      ruleConfig: {secret: 'mysecret'},
+    })
+    fieldEncryptionExecutor.executor.client = dekClient
+    let obj2 = await deser.deserialize(topic, bytes)
+    expect(obj2.height).toEqual(123)
+    expectVariant(obj2.payload)
+  })
+
   const variantType = `{"type": "record", "name": "confluent.type.Variant", "logicalType": "variant",
     "fields": [{"name": "metadata", "type": "bytes"}, {"name": "value", "type": "bytes"}]}`
 
