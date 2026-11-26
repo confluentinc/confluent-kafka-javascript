@@ -480,6 +480,48 @@ describe('ProtobufSerializer', () => {
     expect(obj2).toEqual(obj)
   })
   it('variant encryption', async () => {
+    const payload = await roundTripVariantPayload({
+      label: FieldDescriptorProto_Label.OPTIONAL,
+      typeName: '.confluent.type.Variant',
+    }, [], newVariant => newVariant(), 2)
+    expectVariant(payload)
+  })
+  it('repeated variant encryption', async () => {
+    const payload = await roundTripVariantPayload({
+      label: FieldDescriptorProto_Label.REPEATED,
+      typeName: '.confluent.type.Variant',
+    }, [], newVariant => [newVariant(), newVariant()], 4)
+    expect(payload.length).toEqual(2)
+    payload.forEach(expectVariant)
+  })
+  it('map variant encryption', async () => {
+    const payload = await roundTripVariantPayload({
+      label: FieldDescriptorProto_Label.REPEATED,
+      typeName: '.test.Doc.PayloadEntry',
+    }, [{
+      name: 'PayloadEntry',
+      field: [
+        { name: 'key', number: 1, type: FieldDescriptorProto_Type.STRING,
+          label: FieldDescriptorProto_Label.OPTIONAL },
+        { name: 'value', number: 2, type: FieldDescriptorProto_Type.MESSAGE,
+          label: FieldDescriptorProto_Label.OPTIONAL, typeName: '.confluent.type.Variant' },
+      ],
+      options: { mapEntry: true },
+    }], newVariant => ({ a: newVariant(), b: newVariant() }), 4)
+    expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
+    Object.values(payload).forEach(expectVariant)
+  })
+
+  function expectVariant(variant: any) {
+    expect(Buffer.from(variant.metadata)).toEqual(Buffer.from([1, 0, 0]))
+    expect(Buffer.from(variant.value)).toEqual(Buffer.from([0]))
+  }
+
+  // Writes message Doc { <payload> payload = 1 [(confluent.field_meta) = { tags: ["PII"] }]; }
+  // under a PII encryption rule, checks the number of encryptions, and returns the payload read back.
+  async function roundTripVariantPayload(payloadField: object, nestedType: object[],
+                                         payload: (newVariant: () => any) => any,
+                                         encryptions: number): Promise<any> {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
       cacheCapacity: 1000
@@ -511,7 +553,6 @@ describe('ProtobufSerializer', () => {
       domainRules: [encRule]
     }
 
-    // message Doc { confluent.type.Variant payload = 1 [(confluent.field_meta) = { tags: ["PII"] }]; }
     const fieldOptions = create(FieldOptionsSchema)
     setExtension(fieldOptions, field_meta, create(MetaSchema, { tags: ['PII'] }))
     const fileDescProto = create(FileDescriptorProtoSchema, {
@@ -525,10 +566,10 @@ describe('ProtobufSerializer', () => {
           name: 'payload',
           number: 1,
           type: FieldDescriptorProto_Type.MESSAGE,
-          label: FieldDescriptorProto_Label.OPTIONAL,
-          typeName: '.confluent.type.Variant',
           options: fieldOptions,
+          ...payloadField,
         }],
+        nestedType,
       }],
     })
     let info: SchemaInfo = {
@@ -540,10 +581,12 @@ describe('ProtobufSerializer', () => {
 
     const docDesc = newFileRegistry(fileDescProto, new Map()).getMessage('test.Doc')!
     ser.registry.add(docDesc)
-    let metadata = new Uint8Array([1, 0, 0])
-    let value = new Uint8Array([0])
+    const newVariant = () => create(VariantSchema, {
+      metadata: new Uint8Array([1, 0, 0]),
+      value: new Uint8Array([0]),
+    })
     let obj: any = create(docDesc, {
-      payload: create(VariantSchema, { metadata, value })
+      payload: payload(newVariant)
     })
     const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
     let bytes: Buffer
@@ -551,7 +594,7 @@ describe('ProtobufSerializer', () => {
       bytes = await ser.serialize(topic, obj)
       // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
       expect(encrypt.mock.contexts
-        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(2)
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(encryptions)
     } finally {
       encrypt.mockRestore()
     }
@@ -564,9 +607,8 @@ describe('ProtobufSerializer', () => {
     let deser = new ProtobufDeserializer(client, SerdeType.VALUE, deserConfig)
     fieldEncryptionExecutor.executor.client = dekClient
     let obj2 = await deser.deserialize(topic, bytes)
-    expect(Buffer.from(obj2.payload.metadata)).toEqual(Buffer.from(metadata))
-    expect(Buffer.from(obj2.payload.value)).toEqual(Buffer.from(value))
-  })
+    return obj2.payload
+  }
 
   it('cel decimal passes', async () => {
     const client = SchemaRegistryClient.newClient({ baseURLs: [baseURL], cacheCapacity: 1000 })
