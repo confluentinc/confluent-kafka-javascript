@@ -660,8 +660,20 @@ export class FieldEncryptionExecutorTransform implements FieldTransform {
   }
 
   async transform(ctx: RuleContext, fieldCtx: FieldContext, fieldValue: any): Promise<any> {
-    return await this.executorTransform.transform(ctx, fieldCtx.type, fieldValue)
+    return await this.executorTransform.transform(ctx, getFieldType(fieldCtx, fieldValue), fieldValue)
   }
+}
+
+const VARIANT_TYPE_NAME = 'confluent.type.Variant'
+
+// The Protobuf walk hands a variant's metadata and value to the transform under the variant
+// field's own context, whose type is RECORD. They are encrypted as bytes.
+function getFieldType(fieldCtx: FieldContext, fieldValue: any): FieldType {
+  if (fieldValue instanceof Uint8Array
+      && fieldCtx.fieldDescriptor?.message?.typeName === VARIANT_TYPE_NAME) {
+    return FieldType.BYTES
+  }
+  return fieldCtx.type
 }
 
 export class KmsClientWrapper implements KmsClient {

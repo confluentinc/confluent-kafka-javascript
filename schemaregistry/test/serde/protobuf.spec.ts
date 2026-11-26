@@ -1,6 +1,7 @@
-import {afterEach, describe, expect, it} from '@jest/globals';
+import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import {ClientConfig} from "../../rest-service";
 import {
+  newFileRegistry,
   ProtobufDeserializer, ProtobufDeserializerConfig,
   ProtobufSerializer, ProtobufSerializerConfig,
 } from "../../serde/protobuf";
@@ -22,13 +23,16 @@ import {
   SchemaRegistryClient
 } from "../../schemaregistry-client";
 import {LocalKmsDriver} from "../../rules/encryption/localkms/local-driver";
-import {EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
+import {Cryptor, DekFormat, EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
 import {AuthorSchema, file_test_schemaregistry_serde_example, PizzaSchema} from "./test/example_pb";
 import {DecimalSchema, file_confluent_type_decimal} from "../../confluent/type/decimal_pb";
-import {create, toBinary} from "@bufbuild/protobuf";
+import {VariantSchema} from "../../confluent/type/variant_pb";
+import {field_meta, MetaSchema} from "../../confluent/meta_pb";
+import {create, setExtension, toBinary} from "@bufbuild/protobuf";
 import {
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
+  FieldOptionsSchema,
   FileDescriptorProtoSchema
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -474,6 +478,94 @@ describe('ProtobufSerializer', () => {
     fieldEncryptionExecutor.executor.client = dekClient
     let obj2 = await deser.deserialize(topic, bytes)
     expect(obj2).toEqual(obj)
+  })
+  it('variant encryption', async () => {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    let serConfig: ProtobufSerializerConfig = {
+      useLatestVersion: true,
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let ser = new ProtobufSerializer(client, SerdeType.VALUE, serConfig)
+    let dekClient = fieldEncryptionExecutor.executor.client!
+
+    let encRule: Rule = {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags: ['PII'],
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+    let ruleSet: RuleSet = {
+      domainRules: [encRule]
+    }
+
+    // message Doc { confluent.type.Variant payload = 1 [(confluent.field_meta) = { tags: ["PII"] }]; }
+    const fieldOptions = create(FieldOptionsSchema)
+    setExtension(fieldOptions, field_meta, create(MetaSchema, { tags: ['PII'] }))
+    const fileDescProto = create(FileDescriptorProtoSchema, {
+      name: 'doc.proto',
+      package: 'test',
+      syntax: 'proto3',
+      dependency: ['confluent/meta.proto', 'confluent/type/variant.proto'],
+      messageType: [{
+        name: 'Doc',
+        field: [{
+          name: 'payload',
+          number: 1,
+          type: FieldDescriptorProto_Type.MESSAGE,
+          label: FieldDescriptorProto_Label.OPTIONAL,
+          typeName: '.confluent.type.Variant',
+          options: fieldOptions,
+        }],
+      }],
+    })
+    let info: SchemaInfo = {
+      schemaType: 'PROTOBUF',
+      schema: Buffer.from(toBinary(FileDescriptorProtoSchema, fileDescProto)).toString('base64'),
+      ruleSet
+    }
+    await client.register(subject, info, false)
+
+    const docDesc = newFileRegistry(fileDescProto, new Map()).getMessage('test.Doc')!
+    ser.registry.add(docDesc)
+    let metadata = new Uint8Array([1, 0, 0])
+    let value = new Uint8Array([0])
+    let obj: any = create(docDesc, {
+      payload: create(VariantSchema, { metadata, value })
+    })
+    const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
+    let bytes: Buffer
+    try {
+      bytes = await ser.serialize(topic, obj)
+      // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
+      expect(encrypt.mock.contexts
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(2)
+    } finally {
+      encrypt.mockRestore()
+    }
+
+    let deserConfig: ProtobufDeserializerConfig = {
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let deser = new ProtobufDeserializer(client, SerdeType.VALUE, deserConfig)
+    fieldEncryptionExecutor.executor.client = dekClient
+    let obj2 = await deser.deserialize(topic, bytes)
+    expect(Buffer.from(obj2.payload.metadata)).toEqual(Buffer.from(metadata))
+    expect(Buffer.from(obj2.payload.value)).toEqual(Buffer.from(value))
   })
 
   it('cel decimal passes', async () => {
