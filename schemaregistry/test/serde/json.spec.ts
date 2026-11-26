@@ -1650,12 +1650,10 @@ describe('JsonSerializer variant encryption', () => {
     await expectRejected('{"anyOf": [{"type": "null"}, {}], "confluent:tags": ["PII"]}',
       '{"ssn": "123-45-6789"}', '"123-45-6789"', '42', '[1]')
   })
-  it('leaves a variant in a tagged object alone', async () => {
-    // Unlike the reference, a tag on an object does not reach its properties here, so the
-    // variant is left alone like its string sibling.
-    await expectRoundTrips(variantSchema(
-      '{"type": "object", "confluent:tags": ["PII"], "properties": {"name": {"type": "string"}, "extra": {}}}'),
-      'PII', '{"id": "1", "profile": {"name": "bob", "extra": {"ssn": "123-45-6789"}}}', 0)
+  it('rejects a variant in a tagged object', async () => {
+    await expectRejected(
+      '{"type": "object", "confluent:tags": ["PII"], "properties": {"name": {"type": "string"}, "extra": {}}}',
+      '{"name": "bob", "extra": {"ssn": "123-45-6789"}}')
   })
   it('rejects a variant in a tagged array', async () => {
     await expectRejected('{"type": "array", "confluent:tags": ["PII"], "items": {}}',

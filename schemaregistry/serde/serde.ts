@@ -1325,6 +1325,16 @@ export class RuleContext {
     for (let v of this.getTags(fullName)) {
       allTags.add(v)
     }
+    // ANY is one value, so when its own tags do not match the rule it takes the enclosing
+    // field's, as in the reference; a tag on the parent then reaches it.
+    const parent = this.currentField()
+    const ruleTags = this.rule.tags ?? []
+    if (fieldType === FieldType.ANY && parent != null && ruleTags.length > 0
+        && !ruleTags.some(tag => allTags.has(tag))) {
+      for (let v of parent.tags) {
+        allTags.add(v)
+      }
+    }
     let fieldContext = new FieldContext(
       containingMessage,
       fullName,
