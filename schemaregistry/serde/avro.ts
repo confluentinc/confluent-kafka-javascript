@@ -384,9 +384,9 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
     } else {
       target = info
     }
-    // Encrypted variant bytes are not a valid Variant, so variants are decoded raw for the
-    // rules to decrypt, and only then made Variants.
-    const rawVariants = hasFieldEncryption(target) && hasVariant((await this.toType(target))[0])
+    // Encrypted variant bytes are not a valid Variant, so when domain rules may decrypt them
+    // variants are decoded raw, as the reference does, and only made Variants after the rules.
+    const rawVariants = hasDomainRules(target) && hasVariant((await this.toType(target))[0])
     const [writer, deps] = await this.toType(info, rawVariants)
 
     let msg: any
@@ -666,11 +666,10 @@ async function transform(ctx: RuleContext, schema: Type, msg: any, fieldTransfor
 }
 
 /**
- * Whether the schema's READ rules include field encryption.
+ * Whether the schema has domain rules.
  */
-function hasFieldEncryption(info: SchemaInfo): boolean {
-  return info.ruleSet?.domainRules?.some(rule => rule.type === 'ENCRYPT' && !rule.disabled
-    && (rule.mode === RuleMode.READ || rule.mode === RuleMode.WRITEREAD)) ?? false
+function hasDomainRules(info: SchemaInfo): boolean {
+  return (info.ruleSet?.domainRules?.length ?? 0) > 0
 }
 
 const variantTypes = new WeakMap<Type, boolean>()
