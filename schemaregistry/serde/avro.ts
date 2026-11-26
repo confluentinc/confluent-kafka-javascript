@@ -626,18 +626,15 @@ async function transform(ctx: RuleContext, schema: Type, msg: any, fieldTransfor
       }
       return record
     case 'logical:variant':
-      // A variant is a record of two bytes fields, and a field transform visits primitive
-      // leaves only - so every other client, Java included, leaves a variant field alone. JS
-      // reached it by accident: avsc wraps the record in a LogicalType, so its typeName is
-      // 'logical:variant' rather than 'record' and it missed the case above, falling through
-      // to default: where a tag-matching rule was applied to the whole variant. Harmless for a
-      // condition (it evaluated and passed, which is what a skip looks like) but an error for a
-      // transform, because the rule's result could not be encoded back.
-      //
-      // Java recurses into metadata/value here rather than returning early; the two are
-      // equivalent, because both fields are untagged bytes leaves and nothing can fire on them.
-      // Returning the Variant is the honest form in JS, where the logical type has already
-      // decoded it and the underlying record is no longer addressable.
+      // The decoded Variant goes to a tag-matching rule whole, as a RECORD: CEL_FIELD skips it,
+      // and encryption rejects it rather than writing it in plaintext. On read the encryption
+      // executor leaves a RECORD unchanged, so existing data still reads.
+      if (fieldCtx != null) {
+        const ruleTags = ctx.rule.tags ?? []
+        if (ruleTags.length === 0 || !disjoint(new Set<string>(ruleTags), fieldCtx.tags)) {
+          return await fieldTransform.transform(ctx, fieldCtx, msg)
+        }
+      }
       return msg
     default:
       if (fieldCtx != null) {

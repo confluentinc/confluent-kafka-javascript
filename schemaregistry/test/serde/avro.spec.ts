@@ -31,6 +31,7 @@ import {
   EncryptionExecutor,
   FieldEncryptionExecutor
 } from "../../rules/encryption/encrypt-executor";
+import {Variant} from "../../confluent/type/variant-utils";
 import {GcpKmsDriver} from "../../rules/encryption/gcpkms/gcp-driver";
 import {AwsKmsDriver} from "../../rules/encryption/awskms/aws-driver";
 import {AzureKmsDriver} from "../../rules/encryption/azurekms/azure-driver";
@@ -2588,6 +2589,85 @@ describe('AvroSerializer', () => {
     let obj2 = await deser.deserialize(topic, bytes)
     expect(obj2.emails[0].email).toEqual('john@acme.com');
   })
+  it('variant encryption rejected', async () => {
+    await expectVariantEncryptionRejected(variantSchema(variantType))
+  })
+  it('variant encryption in union rejected', async () => {
+    await expectVariantEncryptionRejected(variantSchema(`["null", "string", ${variantType}]`))
+  })
+
+  const variantType = `{"type": "record", "name": "confluent.type.Variant", "logicalType": "variant",
+    "fields": [{"name": "metadata", "type": "bytes"}, {"name": "value", "type": "bytes"}]}`
+
+  function variantSchema(payloadType: string): string {
+    return `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
+      {"name": "payload", "confluent:tags": ["PII"], "type": ${payloadType}}]}`
+  }
+
+  // A tagged variant cannot be encrypted here, so the write is rejected; data written without
+  // the rule still reads back.
+  async function expectVariantEncryptionRejected(schema: string) {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    let serConfig: AvroSerializerConfig = {
+      useLatestVersion: true,
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let ser = new AvroSerializer(client, SerdeType.VALUE, serConfig)
+    let dekClient = fieldEncryptionExecutor.executor.client!
+
+    let encRule: Rule = {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags: ['PII'],
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+    let info: SchemaInfo = {
+      schemaType: 'AVRO',
+      schema,
+      ruleSet: {
+        domainRules: [encRule]
+      }
+    }
+    await client.register(subject, info, false)
+
+    let metadata = Buffer.from([1, 0, 0])
+    let value = Buffer.from([0])
+    let obj = {
+      payload: new Variant(value, metadata)
+    }
+    await expect(ser.serialize(topic, obj))
+      .rejects.toThrow('type RECORD not supported for encryption')
+
+    let registry = new RuleRegistry()
+    registry.registerExecutor(new FieldEncryptionExecutor())
+    registry.registerOverride({type: 'ENCRYPT', disabled: true})
+    ser = new AvroSerializer(client, SerdeType.VALUE, serConfig, registry)
+    let bytes = await ser.serialize(topic, obj)
+
+    let deserConfig: AvroDeserializerConfig = {
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let deser = new AvroDeserializer(client, SerdeType.VALUE, deserConfig)
+    fieldEncryptionExecutor.executor.client = dekClient
+    let obj2 = await deser.deserialize(topic, bytes)
+    expect(Buffer.from(obj2.payload.metadata)).toEqual(metadata)
+    expect(Buffer.from(obj2.payload.standaloneValueBytes())).toEqual(value)
+  }
   it('jsonata fully compatible', async () => {
     let rule1To2 = "$merge([$sift($, function($v, $k) {$k != 'size'}), {'height': $.'size'}])"
     let rule2To1 = "$merge([$sift($, function($v, $k) {$k != 'height'}), {'size': $.'height'}])"
