@@ -22,6 +22,7 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {fromRawKey as aesGcmFromRawKey} from "./tink/aes_gcm";
 import {fromRawKey as aesSivFromRawKey} from "./tink/aes_siv";
 import {deepEqual} from "../../serde/json-util";
+import {Variant} from "../../confluent/type/variant-utils";
 
 // EncryptKekName represents a kek name
 const ENCRYPT_KEK_NAME = 'encrypt.kek.name'
@@ -660,8 +661,31 @@ export class FieldEncryptionExecutorTransform implements FieldTransform {
   }
 
   async transform(ctx: RuleContext, fieldCtx: FieldContext, fieldValue: any): Promise<any> {
+    const variant = fieldCtx.type === FieldType.RECORD ? avroVariantParts(fieldValue) : null
+    if (variant != null) {
+      return {
+        metadata: await this.executorTransform.transform(ctx, FieldType.BYTES, variant.metadata),
+        value: await this.executorTransform.transform(ctx, FieldType.BYTES, variant.value),
+      }
+    }
     return await this.executorTransform.transform(ctx, getFieldType(fieldCtx, fieldValue), fieldValue)
   }
+}
+
+// The Avro walk hands a variant to the transform whole, as a RECORD: a Variant on write, its
+// raw {metadata, value} record on read. The two are encrypted separately as bytes.
+function avroVariantParts(fieldValue: any): { metadata: Buffer, value: Buffer } | null {
+  if (fieldValue instanceof Variant) {
+    return {
+      metadata: Buffer.from(fieldValue.metadata),
+      value: Buffer.from(fieldValue.standaloneValueBytes()),
+    }
+  }
+  if (fieldValue != null && typeof fieldValue === 'object' && Object.keys(fieldValue).length === 2
+      && fieldValue.metadata instanceof Uint8Array && fieldValue.value instanceof Uint8Array) {
+    return { metadata: Buffer.from(fieldValue.metadata), value: Buffer.from(fieldValue.value) }
+  }
+  return null
 }
 
 const VARIANT_TYPE_NAME = 'confluent.type.Variant'

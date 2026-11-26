@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, it} from '@jest/globals';
+import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import {ClientConfig} from "../../rest-service";
 import {
   AvroDeserializer,
@@ -28,6 +28,8 @@ import {
 import {LocalKmsDriver} from "../../rules/encryption/localkms/local-driver";
 import {
   Clock,
+  Cryptor,
+  DekFormat,
   EncryptionExecutor,
   FieldEncryptionExecutor
 } from "../../rules/encryption/encrypt-executor";
@@ -2589,24 +2591,58 @@ describe('AvroSerializer', () => {
     let obj2 = await deser.deserialize(topic, bytes)
     expect(obj2.emails[0].email).toEqual('john@acme.com');
   })
-  it('variant encryption rejected', async () => {
-    await expectVariantEncryptionRejected(variantSchema(variantType))
+  it('variant encryption', async () => {
+    expectVariant(await roundTripVariantPayload(variantType, 'PII', newVariant(), 2))
   })
-  it('variant encryption in union rejected', async () => {
-    await expectVariantEncryptionRejected(variantSchema(`["null", "string", ${variantType}]`))
+  it('variant encryption in union', async () => {
+    expectVariant(await roundTripVariantPayload(
+      `["null", "string", ${variantType}]`, 'PII', newVariant(), 2))
+  })
+  it('variant encryption in array', async () => {
+    const payload = await roundTripVariantPayload(
+      `{"type": "array", "items": ${variantType}}`, 'PII', [newVariant(), newVariant()], 4)
+    expect(payload.length).toEqual(2)
+    payload.forEach(expectVariant)
+  })
+  it('variant encryption in map', async () => {
+    const payload = await roundTripVariantPayload(
+      `{"type": "map", "values": ${variantType}}`, 'PII', {a: newVariant(), b: newVariant()}, 4)
+    expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
+    Object.values(payload).forEach(expectVariant)
+  })
+  it('variant with another tag round-trips', async () => {
+    expectVariant(await roundTripVariantPayload(variantType, 'PII2', newVariant(), 0))
+  })
+  it('variant with invalid metadata fails after decryption', async () => {
+    const [deser, bytes] = await writeVariantPayload(variantType, 'PII',
+      {metadata: Buffer.from([2, 0, 0]), value: Buffer.from([0])}, 2)
+    await expect(deser.deserialize(topic, bytes))
+      .rejects.toThrow('unsupported variant metadata version')
   })
 
   const variantType = `{"type": "record", "name": "confluent.type.Variant", "logicalType": "variant",
     "fields": [{"name": "metadata", "type": "bytes"}, {"name": "value", "type": "bytes"}]}`
 
-  function variantSchema(payloadType: string): string {
-    return `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
-      {"name": "payload", "confluent:tags": ["PII"], "type": ${payloadType}}]}`
+  function newVariant(): Variant {
+    return new Variant(Buffer.from([0]), Buffer.from([1, 0, 0]))
   }
 
-  // A tagged variant cannot be encrypted here, so the write is rejected; data written without
-  // the rule still reads back.
-  async function expectVariantEncryptionRejected(schema: string) {
+  function expectVariant(variant: any) {
+    expect(variant).toBeInstanceOf(Variant)
+    expect(Buffer.from(variant.metadata)).toEqual(Buffer.from([1, 0, 0]))
+    expect(Buffer.from(variant.standaloneValueBytes())).toEqual(Buffer.from([0]))
+  }
+
+  async function roundTripVariantPayload(payloadType: string, tag: string, payload: any,
+                                         encryptions: number): Promise<any> {
+    const [deser, bytes] = await writeVariantPayload(payloadType, tag, payload, encryptions)
+    return (await deser.deserialize(topic, bytes)).payload
+  }
+
+  // Writes {payload} under an ENCRYPT rule for tag, where the payload field is tagged PII, and
+  // checks the number of encryptions. Returns a deserializer to read it back with.
+  async function writeVariantPayload(payloadType: string, tag: string, payload: any,
+                                     encryptions: number): Promise<[AvroDeserializer, Buffer]> {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
       cacheCapacity: 1000
@@ -2626,7 +2662,7 @@ describe('AvroSerializer', () => {
       kind: 'TRANSFORM',
       mode: RuleMode.WRITEREAD,
       type: 'ENCRYPT',
-      tags: ['PII'],
+      tags: [tag],
       params: {
         'encrypt.kek.name': 'kek1',
         'encrypt.kms.type': 'local-kms',
@@ -2636,26 +2672,24 @@ describe('AvroSerializer', () => {
     }
     let info: SchemaInfo = {
       schemaType: 'AVRO',
-      schema,
+      schema: `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
+        {"name": "payload", "confluent:tags": ["PII"], "type": ${payloadType}}]}`,
       ruleSet: {
         domainRules: [encRule]
       }
     }
     await client.register(subject, info, false)
 
-    let metadata = Buffer.from([1, 0, 0])
-    let value = Buffer.from([0])
-    let obj = {
-      payload: new Variant(value, metadata)
+    const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
+    let bytes: Buffer
+    try {
+      bytes = await ser.serialize(topic, {payload})
+      // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
+      expect(encrypt.mock.contexts
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(encryptions)
+    } finally {
+      encrypt.mockRestore()
     }
-    await expect(ser.serialize(topic, obj))
-      .rejects.toThrow('type RECORD not supported for encryption')
-
-    let registry = new RuleRegistry()
-    registry.registerExecutor(new FieldEncryptionExecutor())
-    registry.registerOverride({type: 'ENCRYPT', disabled: true})
-    ser = new AvroSerializer(client, SerdeType.VALUE, serConfig, registry)
-    let bytes = await ser.serialize(topic, obj)
 
     let deserConfig: AvroDeserializerConfig = {
       ruleConfig: {
@@ -2664,9 +2698,7 @@ describe('AvroSerializer', () => {
     }
     let deser = new AvroDeserializer(client, SerdeType.VALUE, deserConfig)
     fieldEncryptionExecutor.executor.client = dekClient
-    let obj2 = await deser.deserialize(topic, bytes)
-    expect(Buffer.from(obj2.payload.metadata)).toEqual(metadata)
-    expect(Buffer.from(obj2.payload.standaloneValueBytes())).toEqual(value)
+    return [deser, bytes]
   }
   it('jsonata fully compatible', async () => {
     let rule1To2 = "$merge([$sift($, function($v, $k) {$k != 'size'}), {'height': $.'size'}])"
