@@ -33,7 +33,7 @@ import {
   EncryptionExecutor,
   FieldEncryptionExecutor
 } from "../../rules/encryption/encrypt-executor";
-import {Variant} from "../../confluent/type/variant-utils";
+import {Variant, VariantType, parseJson} from "../../confluent/type/variant-utils";
 import {GcpKmsDriver} from "../../rules/encryption/gcpkms/gcp-driver";
 import {AwsKmsDriver} from "../../rules/encryption/awskms/aws-driver";
 import {AzureKmsDriver} from "../../rules/encryption/azurekms/azure-driver";
@@ -2620,6 +2620,33 @@ describe('AvroSerializer', () => {
       .rejects.toThrow('unsupported variant metadata version')
   })
 
+  it('variant cel condition after decryption', async () => {
+    // Run in reverse on read, so the condition sees the decrypted raw {metadata, value} record.
+    const celRule: Rule = {
+      name: 'test-cel',
+      kind: 'CONDITION',
+      mode: RuleMode.READ,
+      type: 'CEL',
+      expr: 'variants.type(message.payload) == "object"'
+        + ' && variants.as(variants.field(message.payload, "a"), "int") == 1',
+    }
+    const payload = await roundTripVariantPayload(variantType, 'PII', parseJson('{"a": 1}'), 2, [celRule])
+    expect(payload).toBeInstanceOf(Variant)
+    expect(payload.getType()).toEqual(VariantType.OBJECT)
+  })
+  it('variant cel condition after decryption fails', async () => {
+    const celRule: Rule = {
+      name: 'test-cel',
+      kind: 'CONDITION',
+      mode: RuleMode.READ,
+      type: 'CEL',
+      expr: 'variants.type(message.payload) == "array"',
+    }
+    const [deser, bytes] = await writeVariantPayload(variantType, 'PII', parseJson('{"a": 1}'), 2,
+      [celRule])
+    await expect(deser.deserialize(topic, bytes)).rejects.toThrow('test-cel')
+  })
+
   const variantType = `{"type": "record", "name": "confluent.type.Variant", "logicalType": "variant",
     "fields": [{"name": "metadata", "type": "bytes"}, {"name": "value", "type": "bytes"}]}`
 
@@ -2634,15 +2661,16 @@ describe('AvroSerializer', () => {
   }
 
   async function roundTripVariantPayload(payloadType: string, tag: string, payload: any,
-                                         encryptions: number): Promise<any> {
-    const [deser, bytes] = await writeVariantPayload(payloadType, tag, payload, encryptions)
+                                         encryptions: number, rules: Rule[] = []): Promise<any> {
+    const [deser, bytes] = await writeVariantPayload(payloadType, tag, payload, encryptions, rules)
     return (await deser.deserialize(topic, bytes)).payload
   }
 
-  // Writes {payload} under an ENCRYPT rule for tag, where the payload field is tagged PII, and
-  // checks the number of encryptions. Returns a deserializer to read it back with.
+  // Writes {payload} under rules then an ENCRYPT rule for tag, where the payload field is tagged
+  // PII, and checks the number of encryptions. Returns a deserializer to read it back with.
   async function writeVariantPayload(payloadType: string, tag: string, payload: any,
-                                     encryptions: number): Promise<[AvroDeserializer, Buffer]> {
+                                     encryptions: number,
+                                     rules: Rule[] = []): Promise<[AvroDeserializer, Buffer]> {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
       cacheCapacity: 1000
@@ -2675,7 +2703,7 @@ describe('AvroSerializer', () => {
       schema: `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
         {"name": "payload", "confluent:tags": ["PII"], "type": ${payloadType}}]}`,
       ruleSet: {
-        domainRules: [encRule]
+        domainRules: [...rules, encRule]
       }
     }
     await client.register(subject, info, false)
