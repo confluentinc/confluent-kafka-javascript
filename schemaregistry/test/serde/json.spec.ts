@@ -1572,7 +1572,8 @@ describe('JsonSerializer variant encryption', () => {
     return `{"type": "object", "properties": {"id": {"type": "string"}, "profile": ${profileSchema}}}`
   }
 
-  async function newSerializer(schema: string, tag: string): Promise<JsonSerializer> {
+  async function newSerializer(schema: string, tag: string | null,
+                               rule?: Rule): Promise<JsonSerializer> {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
       cacheCapacity: 1000
@@ -1589,7 +1590,7 @@ describe('JsonSerializer variant encryption', () => {
       kind: 'TRANSFORM',
       mode: RuleMode.WRITEREAD,
       type: 'ENCRYPT',
-      tags: [tag],
+      tags: tag == null ? [] : [tag],
       params: {
         'encrypt.kek.name': 'kek1',
         'encrypt.kms.type': 'local-kms',
@@ -1601,7 +1602,7 @@ describe('JsonSerializer variant encryption', () => {
       schemaType: 'JSON',
       schema,
       ruleSet: {
-        domainRules: [encRule]
+        domainRules: [rule ?? encRule]
       }
     }
     await client.register(subject, info, false)
@@ -1687,6 +1688,24 @@ describe('JsonSerializer variant encryption', () => {
         "profile": {"allOf": [{"$ref": "#/definitions/Any"}, {"type": "string"}],
         "confluent:tags": ["PII"]}}}`, 'PII',
       '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('rejects a variant under an untagged rule', async () => {
+    let ser = await newSerializer(variantSchema('{}'), null)
+    await expect(ser.serialize(topic, {id: '1', profile: {ssn: '123-45-6789'}}))
+      .rejects.toThrow('type ANY not supported for encryption')
+  })
+  it('untagged cel field transform skips a variant', async () => {
+    let ser = await newSerializer(variantSchema('{}'), null, {
+      name: 'test-cel',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITE,
+      type: 'CEL_FIELD',
+      expr: 'typeName == "STRING" ? value + "-x" : value',
+    })
+    let bytes = await ser.serialize(topic, {id: '1', profile: {ssn: '123-45-6789'}})
+    let deser = new JsonDeserializer(ser.client!, SerdeType.VALUE, {})
+    expect(await deser.deserialize(topic, bytes))
+      .toEqual({id: '1-x', profile: {ssn: '123-45-6789'}})
   })
   it('rejects a typeless string constraint', async () => {
     // Value constraints alone do not type a schema; unlike the reference, it is not a string

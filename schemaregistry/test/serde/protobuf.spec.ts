@@ -479,38 +479,77 @@ describe('ProtobufSerializer', () => {
     let obj2 = await deser.deserialize(topic, bytes)
     expect(obj2).toEqual(obj)
   })
-  it('variant encryption', async () => {
-    const payload = await roundTripVariantPayload({
-      label: FieldDescriptorProto_Label.OPTIONAL,
-      typeName: '.confluent.type.Variant',
-    }, [], newVariant => newVariant(), 2)
-    expectVariant(payload)
+  const singularVariant = {
+    label: FieldDescriptorProto_Label.OPTIONAL,
+    typeName: '.confluent.type.Variant',
+  }
+  const repeatedVariant = {
+    label: FieldDescriptorProto_Label.REPEATED,
+    typeName: '.confluent.type.Variant',
+  }
+  const mapVariant = {
+    label: FieldDescriptorProto_Label.REPEATED,
+    typeName: '.test.Doc.PayloadEntry',
+  }
+  const mapEntry = [{
+    name: 'PayloadEntry',
+    field: [
+      { name: 'key', number: 1, type: FieldDescriptorProto_Type.STRING,
+        label: FieldDescriptorProto_Label.OPTIONAL },
+      { name: 'value', number: 2, type: FieldDescriptorProto_Type.MESSAGE,
+        label: FieldDescriptorProto_Label.OPTIONAL, typeName: '.confluent.type.Variant' },
+    ],
+    options: { mapEntry: true },
+  }]
+
+  for (const [desc, tags] of [['', ['PII']], ['untagged ', []]] as [string, string[]][]) {
+    it(`${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(singularVariant, [],
+        newVariant => newVariant(), 2, encryptRule(tags))
+      expectVariant(payload)
+    })
+    it(`repeated ${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(repeatedVariant, [],
+        newVariant => [newVariant(), newVariant()], 4, encryptRule(tags))
+      expect(payload.length).toEqual(2)
+      payload.forEach(expectVariant)
+    })
+    it(`map ${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(mapVariant, mapEntry,
+        newVariant => ({ a: newVariant(), b: newVariant() }), 4, encryptRule(tags))
+      expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
+      Object.values(payload).forEach(expectVariant)
+    })
+  }
+  it('variant untagged cel field transform reaches the bytes', async () => {
+    // An untagged rule walks into the variant, so it sees value as BYTES (int8 5 here)
+    CelFieldExecutor.register()
+    const payload = await roundTripVariantPayload(singularVariant, [], newVariant => newVariant(), 0, {
+      name: 'test-cel',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITE,
+      type: 'CEL_FIELD',
+      expr: 'typeName == "BYTES" && name == "value" ? b"\\x0c\\x05" : value',
+    })
+    expect(Buffer.from(payload.metadata)).toEqual(Buffer.from([1, 0, 0]))
+    expect(Buffer.from(payload.value)).toEqual(Buffer.from([0x0c, 0x05]))
   })
-  it('repeated variant encryption', async () => {
-    const payload = await roundTripVariantPayload({
-      label: FieldDescriptorProto_Label.REPEATED,
-      typeName: '.confluent.type.Variant',
-    }, [], newVariant => [newVariant(), newVariant()], 4)
-    expect(payload.length).toEqual(2)
-    payload.forEach(expectVariant)
-  })
-  it('map variant encryption', async () => {
-    const payload = await roundTripVariantPayload({
-      label: FieldDescriptorProto_Label.REPEATED,
-      typeName: '.test.Doc.PayloadEntry',
-    }, [{
-      name: 'PayloadEntry',
-      field: [
-        { name: 'key', number: 1, type: FieldDescriptorProto_Type.STRING,
-          label: FieldDescriptorProto_Label.OPTIONAL },
-        { name: 'value', number: 2, type: FieldDescriptorProto_Type.MESSAGE,
-          label: FieldDescriptorProto_Label.OPTIONAL, typeName: '.confluent.type.Variant' },
-      ],
-      options: { mapEntry: true },
-    }], newVariant => ({ a: newVariant(), b: newVariant() }), 4)
-    expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
-    Object.values(payload).forEach(expectVariant)
-  })
+
+  function encryptRule(tags: string[]): Rule {
+    return {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags,
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+  }
 
   function expectVariant(variant: any) {
     expect(Buffer.from(variant.metadata)).toEqual(Buffer.from([1, 0, 0]))
@@ -518,10 +557,10 @@ describe('ProtobufSerializer', () => {
   }
 
   // Writes message Doc { <payload> payload = 1 [(confluent.field_meta) = { tags: ["PII"] }]; }
-  // under a PII encryption rule, checks the number of encryptions, and returns the payload read back.
+  // under rule, checks the number of encryptions, and returns the payload read back.
   async function roundTripVariantPayload(payloadField: object, nestedType: object[],
                                          payload: (newVariant: () => any) => any,
-                                         encryptions: number): Promise<any> {
+                                         encryptions: number, rule: Rule): Promise<any> {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
       cacheCapacity: 1000
@@ -536,21 +575,8 @@ describe('ProtobufSerializer', () => {
     let ser = new ProtobufSerializer(client, SerdeType.VALUE, serConfig)
     let dekClient = fieldEncryptionExecutor.executor.client!
 
-    let encRule: Rule = {
-      name: 'test-encrypt',
-      kind: 'TRANSFORM',
-      mode: RuleMode.WRITEREAD,
-      type: 'ENCRYPT',
-      tags: ['PII'],
-      params: {
-        'encrypt.kek.name': 'kek1',
-        'encrypt.kms.type': 'local-kms',
-        'encrypt.kms.key.id': 'mykey',
-      },
-      onFailure: 'ERROR,ERROR'
-    }
     let ruleSet: RuleSet = {
-      domainRules: [encRule]
+      domainRules: [rule]
     }
 
     const fieldOptions = create(FieldOptionsSchema)

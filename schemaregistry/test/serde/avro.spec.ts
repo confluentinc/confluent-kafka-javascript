@@ -2647,6 +2647,25 @@ describe('AvroSerializer', () => {
     await expect(deser.deserialize(topic, bytes)).rejects.toThrow('test-cel')
   })
 
+  it('variant untagged encryption', async () => {
+    expectVariant(await roundTripVariantPayload(variantType, null, newVariant(), 2))
+  })
+  it('variant untagged encryption in union', async () => {
+    expectVariant(await roundTripVariantPayload(
+      `["null", "string", ${variantType}]`, null, newVariant(), 2))
+  })
+  it('variant untagged encryption in array', async () => {
+    const payload = await roundTripVariantPayload(
+      `{"type": "array", "items": ${variantType}}`, null, [newVariant(), newVariant()], 4)
+    expect(payload.length).toEqual(2)
+    payload.forEach(expectVariant)
+  })
+  it('variant untagged encryption in map', async () => {
+    const payload = await roundTripVariantPayload(
+      `{"type": "map", "values": ${variantType}}`, null, {a: newVariant(), b: newVariant()}, 4)
+    expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
+    Object.values(payload).forEach(expectVariant)
+  })
   it('variant encryption with migration', async () => {
     let conf: ClientConfig = {
       baseURLs: [baseURL],
@@ -2740,7 +2759,7 @@ describe('AvroSerializer', () => {
     expect(Buffer.from(variant.standaloneValueBytes())).toEqual(Buffer.from([0]))
   }
 
-  async function roundTripVariantPayload(payloadType: string, tag: string, payload: any,
+  async function roundTripVariantPayload(payloadType: string, tag: string | null, payload: any,
                                          encryptions: number, rules: Rule[] = []): Promise<any> {
     const [deser, bytes] = await writeVariantPayload(payloadType, tag, payload, encryptions, rules)
     return (await deser.deserialize(topic, bytes)).payload
@@ -2748,7 +2767,7 @@ describe('AvroSerializer', () => {
 
   // Writes {payload} under rules then an ENCRYPT rule for tag, where the payload field is tagged
   // PII, and checks the number of encryptions. Returns a deserializer to read it back with.
-  async function writeVariantPayload(payloadType: string, tag: string, payload: any,
+  async function writeVariantPayload(payloadType: string, tag: string | null, payload: any,
                                      encryptions: number,
                                      rules: Rule[] = []): Promise<[AvroDeserializer, Buffer]> {
     let conf: ClientConfig = {
@@ -2770,7 +2789,7 @@ describe('AvroSerializer', () => {
       kind: 'TRANSFORM',
       mode: RuleMode.WRITEREAD,
       type: 'ENCRYPT',
-      tags: [tag],
+      tags: tag == null ? [] : [tag],
       params: {
         'encrypt.kek.name': 'kek1',
         'encrypt.kms.type': 'local-kms',
