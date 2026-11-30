@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, it} from '@jest/globals';
+import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import {ClientConfig} from "../../rest-service";
 import {
   FALLBACK_TYPE,
@@ -25,7 +25,7 @@ import {
   SchemaRegistryClient
 } from "../../schemaregistry-client";
 import {LocalKmsDriver} from "../../rules/encryption/localkms/local-driver";
-import {EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
+import {Cryptor, DekFormat, EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
 import {
   JsonDeserializer, JsonDeserializerConfig,
   JsonSerializer,
@@ -1554,6 +1554,140 @@ describe('JsonSerializer', () => {
     newobj = await deser3.deserialize(topic, bytes)
     expect(stringify(newobj)).toEqual(stringify(newerWidget));
   }
+})
+
+// An empty schema ({}) accepts any value, so a tagged one cannot be encrypted and is rejected.
+describe('JsonSerializer variant encryption', () => {
+  afterEach(async () => {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    await client.deleteSubject(subject, false)
+    await client.deleteSubject(subject, true)
+  })
+
+  function variantSchema(profileSchema: string): string {
+    return `{"type": "object", "properties": {"id": {"type": "string"}, "profile": ${profileSchema}}}`
+  }
+
+  async function newSerializer(schema: string, tag: string): Promise<JsonSerializer> {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    let serConfig: JsonSerializerConfig = {
+      useLatestVersion: true,
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let encRule: Rule = {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags: [tag],
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+    let info: SchemaInfo = {
+      schemaType: 'JSON',
+      schema,
+      ruleSet: {
+        domainRules: [encRule]
+      }
+    }
+    await client.register(subject, info, false)
+    return new JsonSerializer(client, SerdeType.VALUE, serConfig)
+  }
+
+  async function expectRejected(profileSchema: string, ...profiles: string[]) {
+    let ser = await newSerializer(variantSchema(profileSchema), 'PII')
+    for (const profile of profiles) {
+      await expect(ser.serialize(topic, JSON.parse(`{"id": "1", "profile": ${profile}}`)))
+        .rejects.toThrow('type ANY not supported for encryption')
+    }
+  }
+
+  // Serializes message, checks the number of encryptions, and checks it reads back unchanged.
+  async function expectRoundTrips(schema: string, tag: string, message: string,
+                                  encryptions: number) {
+    let ser = await newSerializer(schema, tag)
+    let dekClient = fieldEncryptionExecutor.executor.client!
+    const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
+    let bytes: Buffer
+    try {
+      bytes = await ser.serialize(topic, JSON.parse(message))
+      // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
+      expect(encrypt.mock.contexts
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(encryptions)
+    } finally {
+      encrypt.mockRestore()
+    }
+    let deserConfig: JsonDeserializerConfig = {
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let deser = new JsonDeserializer(ser.client!, SerdeType.VALUE, deserConfig)
+    fieldEncryptionExecutor.executor.client = dekClient
+    let obj2 = await deser.deserialize(topic, bytes)
+    expect(obj2).toEqual(JSON.parse(message))
+  }
+
+  it('rejects a tagged variant', async () => {
+    await expectRejected('{"confluent:tags": ["PII"]}', '{"name": "alice"}')
+  })
+  it('rejects a nullable variant', async () => {
+    // The nullable shape Flink emits for VARIANT
+    await expectRejected('{"anyOf": [{"type": "null"}, {}], "confluent:tags": ["PII"]}',
+      '{"ssn": "123-45-6789"}', '"123-45-6789"', '42', '[1]')
+  })
+  it('rejects a variant in a tagged object', async () => {
+    await expectRejected(
+      '{"type": "object", "confluent:tags": ["PII"], "properties": {"name": {"type": "string"}, "extra": {}}}',
+      '{"name": "bob", "extra": {"ssn": "123-45-6789"}}')
+  })
+  it('rejects a variant in a tagged array', async () => {
+    await expectRejected('{"type": "array", "confluent:tags": ["PII"], "items": {}}',
+      '[{"ssn": "123-45-6789"}]')
+  })
+  it('rejects a variant in a combined schema', async () => {
+    await expectRejected('{"anyOf": [{}, {"type": "string"}], "confluent:tags": ["PII"]}',
+      '{"ssn": "123-45-6789"}')
+  })
+  it('rejects a variant with a not conjunct', async () => {
+    // Neither conjunct gives a type, so the field is still a variant
+    await expectRejected('{"allOf": [{}, {"not": {"type": "null"}}], "confluent:tags": ["PII"]}',
+      '{"ssn": "123-45-6789"}')
+  })
+  it('passes a null variant', async () => {
+    await expectRoundTrips(variantSchema('{"confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": null}', 0)
+  })
+  it('passes a variant with another tag', async () => {
+    await expectRoundTrips(variantSchema('{"confluent:tags": ["PII"]}'), 'PII2',
+      '{"id": "1", "profile": {"ssn": "123-45-6789"}}', 0)
+  })
+  it('encrypts an empty conjunct with a typed one', async () => {
+    await expectRoundTrips(
+      variantSchema('{"allOf": [{}, {"type": "string"}], "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts an empty conjunct by reference with a typed one', async () => {
+    await expectRoundTrips(
+      `{"type": "object", "definitions": {"Any": {}}, "properties": {"id": {"type": "string"},
+        "profile": {"allOf": [{"$ref": "#/definitions/Any"}, {"type": "string"}],
+        "confluent:tags": ["PII"]}}}`, 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
 })
 
 describe('RecordNameStrategy', () => {
