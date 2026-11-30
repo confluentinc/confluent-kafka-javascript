@@ -577,11 +577,11 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   const hasOneOf = schema.oneOf != null && schema.oneOf.length > 0
   if (hasAllOf || hasAnyOf || hasOneOf) {
     if (hasAllOf) {
-      // An untyped conjunct gives no type, so it is skipped when another conjunct gives a
-      // concrete one; otherwise it is walked, and the field is treated as a variant.
+      // A conjunct that declares nothing to walk is skipped when another conjunct is concrete;
+      // otherwise it is walked, and an untyped one is treated as a variant.
       const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
       for (let subschema of schema.allOf!) {
-        if (typed && isUntyped(resolveReferences(subschema))) {
+        if (typed && !isConcrete(resolveReferences(subschema))) {
           continue
         }
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -608,15 +608,13 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
         await transformField(ctx, path, propName, msg, propSchema, fieldTransform)
       }
     }
-    if (schema.items != null && Array.isArray(msg)) {
-      msg = await transformItems(ctx, schema.items, path, msg, fieldTransform)
+    if (hasItemSchemas(schema) && Array.isArray(msg)) {
+      msg = await transformItems(ctx, schema, path, msg, fieldTransform)
     }
     return msg
   }
-  if (schema.items != null) {
-    if (Array.isArray(msg)) {
-      return await transformItems(ctx, schema.items, path, msg, fieldTransform)
-    }
+  if ((hasItemSchemas(schema) || schema.type === 'array') && Array.isArray(msg)) {
+    return await transformItems(ctx, schema, path, msg, fieldTransform)
   }
   if (schema.$ref != null) {
     return await transform(ctx, schema.$ref, path, msg, fieldTransform)
@@ -630,6 +628,12 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
         }
       }
       return msg
+    case FieldType.MAP:
+      // No property is declared to walk, so a rule gets the object whole
+      if (typeof msg !== 'object' || Array.isArray(msg) || Object.keys(msg).length === 0) {
+        return msg
+      }
+      return await transformLeaf(ctx, msg, fieldTransform)
     case FieldType.ENUM:
     case FieldType.STRING:
     case FieldType.INT:
@@ -665,13 +669,37 @@ async function transformLeaf(ctx: RuleContext, msg: any, fieldTransform: FieldTr
  * had already replaced the items with booleans by then. The reference builds a new list here
  * for the same reason.
  */
-async function transformItems(ctx: RuleContext, items: DereferencedJSONSchema, path: string,
+async function transformItems(ctx: RuleContext, schema: DereferencedJSONSchema, path: string,
                               msg: any[], fieldTransform: FieldTransform): Promise<any[]> {
   const result: any[] = []
   for (let i = 0; i < msg.length; i++) {
-    result.push(await transform(ctx, items, path, msg[i], fieldTransform))
+    result.push(await transform(ctx, itemSchema(schema, i), path, msg[i], fieldTransform))
   }
   return result
+}
+
+/**
+ * Whether an array schema declares a schema for its elements.
+ */
+function hasItemSchemas(schema: any): boolean {
+  return schema.items != null || schema.prefixItems != null || schema.additionalItems != null
+}
+
+/**
+ * The schema of an array's element: the one for all items, else the tuple's, else the one for
+ * the items after the tuple. An element with none of them may hold any value.
+ */
+function itemSchema(schema: any, index: number): DereferencedJSONSchema {
+  const tuple = Array.isArray(schema.prefixItems) ? schema.prefixItems
+    : Array.isArray(schema.items) ? schema.items : null
+  if (tuple == null) {
+    return schema.items ?? true
+  }
+  if (index < tuple.length) {
+    return tuple[index]
+  }
+  const additional = tuple === schema.prefixItems ? schema.items : schema.additionalItems
+  return additional ?? true
 }
 
 async function transformField(ctx: RuleContext, path: string, propName: string, msg: any,
@@ -935,8 +963,8 @@ function getType(schema: DereferencedJSONSchema): FieldType {
     return FieldType.ENUM
   }
   if (schema.type == null) {
-    if (schema.properties != null && Object.keys(schema.properties).length > 0) {
-      return FieldType.RECORD
+    if (schema.properties != null) {
+      return Object.keys(schema.properties).length > 0 ? FieldType.RECORD : FieldType.MAP
     }
     return FieldType.NULL
   }
@@ -969,7 +997,7 @@ function getType(schema: DereferencedJSONSchema): FieldType {
 // The keywords that type a schema for the walk: the ones it follows or picks a type by. Value
 // constraints such as minLength or required do not, so a schema with only those is untyped.
 const STRUCTURAL_KEYWORDS = new Set<string>([
-  'type', 'enum', 'const', 'properties', 'items',
+  'type', 'enum', 'const', 'properties', 'items', 'prefixItems',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ])
 
@@ -988,10 +1016,17 @@ function isUntyped(schema: DereferencedJSONSchema): boolean {
 
 /**
  * Whether the walk transforms a value against this schema, rather than passing over it as it
- * does an untyped, not, conditional or false schema, or an unresolved reference.
+ * does an untyped, not, conditional or false schema, or an unresolved reference, or having
+ * nothing in it to walk, as with an array with no item schema or an object with no properties.
  */
 function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (schema == null || typeof schema === 'boolean' || schema.$ref != null) {
+    return false
+  }
+  if (schema.type === 'array' && !hasItemSchemas(schema)) {
+    return false
+  }
+  if (getType(schema) === FieldType.MAP) {
     return false
   }
   return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))

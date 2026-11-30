@@ -1610,10 +1610,14 @@ describe('JsonSerializer variant encryption', () => {
   }
 
   async function expectRejected(profileSchema: string, ...profiles: string[]) {
+    await expectRejectedAs('ANY', profileSchema, ...profiles)
+  }
+
+  async function expectRejectedAs(type: string, profileSchema: string, ...profiles: string[]) {
     let ser = await newSerializer(variantSchema(profileSchema), 'PII')
     for (const profile of profiles) {
       await expect(ser.serialize(topic, JSON.parse(`{"id": "1", "profile": ${profile}}`)))
-        .rejects.toThrow('type ANY not supported for encryption')
+        .rejects.toThrow(`type ${type} not supported for encryption`)
     }
   }
 
@@ -1723,6 +1727,54 @@ describe('JsonSerializer variant encryption', () => {
     await expectRoundTrips(
       variantSchema('{"allOf": [{"minLength": 3}, {"type": "string"}], "confluent:tags": ["PII"]}'),
       'PII', '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('rejects an array without items', async () => {
+    // No items schema is the same as items: {}
+    const schema = '{"type": "array", "confluent:tags": ["PII"]}'
+    await expectRejected(schema, '["secret"]')
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": []}', 0)
+  })
+  it('encrypts a tuple array element and rejects one past it', async () => {
+    const schema = '{"type": "array", "items": [{"type": "string"}], "confluent:tags": ["PII"]}'
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+    await expectRejected(schema, '["secret", 42]')
+  })
+  it('rejects an object without properties', async () => {
+    // No property is declared to walk, so the object is rejected whole
+    const schema = '{"type": "object", "confluent:tags": ["PII"]}'
+    await expectRejectedAs('MAP', schema, '{"ssn": "secret"}')
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": {}}', 0)
+  })
+  it('rejects a map of strings', async () => {
+    await expectRejectedAs('MAP',
+      '{"type": "object", "additionalProperties": {"type": "string"}, "confluent:tags": ["PII"]}',
+      '{"k": "secret"}')
+  })
+  it('encrypts an array with a constraint-only conjunct', async () => {
+    // A conjunct with only a constraint is skipped when another declares the items
+    await expectRoundTrips(variantSchema('{"allOf": [{"type": "array", "items": {"type": "string"}}, '
+      + '{"minItems": 1}], "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+  })
+  it('encrypts an object with a constraint-only conjunct', async () => {
+    // A conjunct with only a constraint is skipped when another declares the properties. The
+    // tag is on street too: a tag on an object does not reach its string properties here.
+    await expectRoundTrips(`{"type": "object", "definitions": {"Address": {"type": "object",
+        "properties": {"street": {"type": "string", "confluent:tags": ["PII"]}}}},
+        "properties": {"id": {"type": "string"},
+        "profile": {"allOf": [{"$ref": "#/definitions/Address"}, {"required": ["street"]}],
+        "confluent:tags": ["PII"]}}}`, 'PII', '{"id": "1", "profile": {"street": "secret"}}', 1)
+  })
+  it('untagged cel field transform skips a free-form object', async () => {
+    let ser = await newSerializer(variantSchema('{"type": "object"}'), null, {
+      name: 'test-cel',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITE,
+      type: 'CEL_FIELD',
+      expr: 'typeName == "STRING" ? value + "-x" : value',
+    })
+    let bytes = await ser.serialize(topic, {id: '1', profile: {ssn: 'secret'}})
+    let deser = new JsonDeserializer(ser.client!, SerdeType.VALUE, {})
+    expect(await deser.deserialize(topic, bytes)).toEqual({id: '1-x', profile: {ssn: 'secret'}})
   })
 })
 
