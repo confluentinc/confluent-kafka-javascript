@@ -1505,7 +1505,7 @@ export enum FieldType {
   DOUBLE = 'DOUBLE',
   BOOLEAN = 'BOOLEAN',
   NULL = 'NULL',
-  // Any value, as a JSON Schema empty schema ({} or true) accepts. Not primitive.
+  // Any value, as an untyped JSON Schema ({}, true or value constraints only) accepts. Not primitive.
   ANY = 'ANY',
 }
 

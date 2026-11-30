@@ -1688,6 +1688,23 @@ describe('JsonSerializer variant encryption', () => {
         "confluent:tags": ["PII"]}}}`, 'PII',
       '{"id": "1", "profile": "secret"}', 1)
   })
+  it('rejects a typeless string constraint', async () => {
+    // Value constraints alone do not type a schema; unlike the reference, it is not a string
+    await expectRejected('{"minLength": 3, "confluent:tags": ["PII"]}', '"secret"')
+  })
+  it('rejects a typeless array constraint', async () => {
+    await expectRejected('{"minItems": 1, "confluent:tags": ["PII"]}', '["secret"]')
+  })
+  it('encrypts a tagged property of a typeless container', async () => {
+    await expectRoundTrips(variantSchema(
+      '{"properties": {"name": {"type": "string", "confluent:tags": ["PII"]}}}'), 'PII',
+      '{"id": "1", "profile": {"name": "secret"}}', 1)
+  })
+  it('encrypts a typeless constraint conjunct with a typed one', async () => {
+    await expectRoundTrips(
+      variantSchema('{"allOf": [{"minLength": 3}, {"type": "string"}], "confluent:tags": ["PII"]}'),
+      'PII', '{"id": "1", "profile": "secret"}', 1)
+  })
 })
 
 describe('RecordNameStrategy', () => {

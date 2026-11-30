@@ -577,11 +577,11 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   const hasOneOf = schema.oneOf != null && schema.oneOf.length > 0
   if (hasAllOf || hasAnyOf || hasOneOf) {
     if (hasAllOf) {
-      // An empty conjunct adds no constraint, so it is skipped when another conjunct gives a
-      // concrete type; otherwise it is walked, and the field is treated as a variant.
+      // An untyped conjunct gives no type, so it is skipped when another conjunct gives a
+      // concrete one; otherwise it is walked, and the field is treated as a variant.
       const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
       for (let subschema of schema.allOf!) {
-        if (typed && isEmptySchema(resolveReferences(subschema))) {
+        if (typed && isUntyped(resolveReferences(subschema))) {
           continue
         }
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -635,7 +635,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
     case FieldType.INT:
     case FieldType.DOUBLE:
     case FieldType.BOOLEAN:
-    // An empty schema lands here too, as ANY, so an executor can reject it.
+    // An untyped schema lands here too, as ANY, so an executor can reject it.
     case FieldType.ANY:
       return await transformLeaf(ctx, msg, fieldTransform)
   }
@@ -920,7 +920,7 @@ function validateSubschema(subschema: DereferencedJSONSchema, msg: any): Derefer
 }
 
 function getType(schema: DereferencedJSONSchema): FieldType {
-  if (isEmptySchema(schema)) {
+  if (isUntyped(schema)) {
     return FieldType.ANY
   }
   if (typeof schema === 'boolean') {
@@ -966,42 +966,35 @@ function getType(schema: DereferencedJSONSchema): FieldType {
   }
 }
 
-// The keywords that constrain a value; annotations such as title or confluent:tags do not.
-const VALIDATION_KEYWORDS = new Set<string>([
-  'type', 'enum', 'const',
-  'properties', 'patternProperties', 'additionalProperties', 'required', 'propertyNames',
-  'minProperties', 'maxProperties', 'dependencies', 'dependentRequired', 'dependentSchemas',
-  'unevaluatedProperties',
-  'items', 'prefixItems', 'additionalItems', 'contains', 'minContains', 'maxContains',
-  'minItems', 'maxItems', 'uniqueItems', 'unevaluatedItems',
-  'minLength', 'maxLength', 'pattern', 'format',
-  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
-  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else',
-  '$ref', '$dynamicRef', '$recursiveRef',
+// The keywords that type a schema for the walk: the ones it follows or picks a type by. Value
+// constraints such as minLength or required do not, so a schema with only those is untyped.
+const STRUCTURAL_KEYWORDS = new Set<string>([
+  'type', 'enum', 'const', 'properties', 'items',
+  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ])
 
 // The keywords of a not or conditional schema, which the walk passes over.
 const PASSED_OVER_KEYWORDS = new Set<string>(['not', 'if', 'then', 'else'])
 
 /**
- * Whether the schema accepts any value, as {} and true do.
+ * Whether the schema may hold any value, as {}, true and a schema of value constraints only do.
  */
-function isEmptySchema(schema: DereferencedJSONSchema): boolean {
+function isUntyped(schema: DereferencedJSONSchema): boolean {
   if (typeof schema === 'boolean') {
     return schema
   }
-  return schema != null && !Object.keys(schema).some(k => VALIDATION_KEYWORDS.has(k))
+  return schema != null && !Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k))
 }
 
 /**
  * Whether the walk transforms a value against this schema, rather than passing over it as it
- * does an empty, not, conditional or false schema, or an unresolved reference.
+ * does an untyped, not, conditional or false schema, or an unresolved reference.
  */
 function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (schema == null || typeof schema === 'boolean' || schema.$ref != null) {
     return false
   }
-  return Object.keys(schema).some(k => VALIDATION_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
+  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
 }
 
 /**
