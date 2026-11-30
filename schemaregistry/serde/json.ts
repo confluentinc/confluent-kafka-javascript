@@ -550,12 +550,16 @@ async function toType(
 }
 
 async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:string, msg: any, fieldTransform: FieldTransform): Promise<any> {
-  if (msg == null || schema == null || typeof schema === 'boolean') {
+  if (msg == null || schema == null || schema === false) {
     return msg
   }
   let fieldCtx = ctx.currentField()
   if (fieldCtx != null) {
     fieldCtx.type = getType(schema)
+  }
+  if (schema === true) {
+    // Accepts any value, as {} does: a field of type ANY, which an executor can reject.
+    return await transformLeaf(ctx, msg, fieldTransform)
   }
   if (schema.type != null && Array.isArray(schema.type) && schema.type.length > 0) {
     // validateSubtypes narrows schema.type in place, and this schema comes from the
@@ -573,7 +577,13 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   const hasOneOf = schema.oneOf != null && schema.oneOf.length > 0
   if (hasAllOf || hasAnyOf || hasOneOf) {
     if (hasAllOf) {
+      // An untyped conjunct gives no type, so it is skipped when another conjunct gives a
+      // concrete one; otherwise it is walked, and the field is treated as a variant.
+      const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
       for (let subschema of schema.allOf!) {
+        if (typed && isUntyped(resolveReferences(subschema))) {
+          continue
+        }
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
       }
     } else if (hasOneOf) {
@@ -625,14 +635,25 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
     case FieldType.INT:
     case FieldType.DOUBLE:
     case FieldType.BOOLEAN:
-      if (fieldCtx != null) {
-        const ruleTags = ctx.rule.tags
-        if (ruleTags == null || ruleTags.length === 0 || !disjoint(new Set<string>(ruleTags), fieldCtx.tags)) {
-          return await fieldTransform.transform(ctx, fieldCtx, msg)
-        }
-      }
+    // An untyped schema lands here too, as ANY, so an executor can reject it.
+    case FieldType.ANY:
+      return await transformLeaf(ctx, msg, fieldTransform)
   }
 
+  return msg
+}
+
+/**
+ * Hands a leaf value to the field transform, when the rule's tags overlap the field's.
+ */
+async function transformLeaf(ctx: RuleContext, msg: any, fieldTransform: FieldTransform): Promise<any> {
+  const fieldCtx = ctx.currentField()
+  if (fieldCtx != null) {
+    const ruleTags = ctx.rule.tags
+    if (ruleTags == null || ruleTags.length === 0 || !disjoint(new Set<string>(ruleTags), fieldCtx.tags)) {
+      return await fieldTransform.transform(ctx, fieldCtx, msg)
+    }
+  }
   return msg
 }
 
@@ -899,6 +920,9 @@ function validateSubschema(subschema: DereferencedJSONSchema, msg: any): Derefer
 }
 
 function getType(schema: DereferencedJSONSchema): FieldType {
+  if (isUntyped(schema)) {
+    return FieldType.ANY
+  }
   if (typeof schema === 'boolean') {
     return FieldType.NULL
   }
@@ -940,6 +964,50 @@ function getType(schema: DereferencedJSONSchema): FieldType {
     default:
       return FieldType.NULL
   }
+}
+
+// The keywords that type a schema for the walk: the ones it follows or picks a type by. Value
+// constraints such as minLength or required do not, so a schema with only those is untyped.
+const STRUCTURAL_KEYWORDS = new Set<string>([
+  'type', 'enum', 'const', 'properties', 'items',
+  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
+])
+
+// The keywords of a not or conditional schema, which the walk passes over.
+const PASSED_OVER_KEYWORDS = new Set<string>(['not', 'if', 'then', 'else'])
+
+/**
+ * Whether the schema may hold any value, as {}, true and a schema of value constraints only do.
+ */
+function isUntyped(schema: DereferencedJSONSchema): boolean {
+  if (typeof schema === 'boolean') {
+    return schema
+  }
+  return schema != null && !Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k))
+}
+
+/**
+ * Whether the walk transforms a value against this schema, rather than passing over it as it
+ * does an untyped, not, conditional or false schema, or an unresolved reference.
+ */
+function isConcrete(schema: DereferencedJSONSchema): boolean {
+  if (schema == null || typeof schema === 'boolean' || schema.$ref != null) {
+    return false
+  }
+  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
+}
+
+/**
+ * Follows $ref to the schema referred to, stopping at a cycle.
+ */
+function resolveReferences(schema: DereferencedJSONSchema): DereferencedJSONSchema {
+  const seen = new Set<DereferencedJSONSchema>()
+  while (schema != null && typeof schema === 'object' && typeof schema.$ref === 'object'
+         && schema.$ref != null && !seen.has(schema)) {
+    seen.add(schema)
+    schema = schema.$ref
+  }
+  return schema
 }
 
 function getInlineTags(schema: DereferencedJSONSchema): Set<string> {
