@@ -1058,7 +1058,8 @@ function isUntyped(schema: DereferencedJSONSchema): boolean {
  * does an untyped, not, conditional or false schema, or an unresolved reference, or having
  * nothing in it to walk, as with an array with no item schema or an object with no properties.
  */
-function isConcrete(schema: DereferencedJSONSchema): boolean {
+function isConcrete(schema: DereferencedJSONSchema,
+                    seen: Set<DereferencedJSONSchema> = new Set()): boolean {
   if (schema == null || typeof schema === 'boolean' || schema.$ref != null) {
     return false
   }
@@ -1068,8 +1069,21 @@ function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (getType(schema) === FieldType.MAP) {
     return false
   }
-  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
+  const keys = Object.keys(schema).filter(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
+  if (keys.some(k => !COMBINATOR_KEYWORDS.has(k))) {
+    return true
+  }
+  // Only combinators: concrete if one of their subschemas is; seen guards a schema that
+  // refers back to itself
+  if (keys.length === 0 || seen.has(schema)) {
+    return false
+  }
+  seen.add(schema)
+  return keys.some(k => ((schema as any)[k] as DereferencedJSONSchema[])
+    .some(sub => isConcrete(resolveReferences(sub), seen)))
 }
+
+const COMBINATOR_KEYWORDS = new Set<string>(['allOf', 'anyOf', 'oneOf'])
 
 /**
  * Whether a branch the value is valid against is concrete. A valid branch that is not concrete

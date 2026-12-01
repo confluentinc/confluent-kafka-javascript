@@ -1785,6 +1785,18 @@ describe('JsonSerializer variant encryption', () => {
     // An explicit {} branch is not skipped, as in the reference
     await expectRejected('{"anyOf": [{"type": "string"}, {}], "confluent:tags": ["PII"]}', '"secret"')
   })
+  it('encrypts a string with a nested conjunct with nothing to walk', async () => {
+    // A combined schema is concrete only if one of its subschemas is
+    await expectRoundTrips(variantSchema('{"allOf": [{"type": "string"}, {"allOf": [{"not": '
+      + '{"const": "x"}}, {"minItems": 1}]}], "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string with a self-referencing conjunct', async () => {
+    await expectRoundTrips(`{"type": "object", "definitions": {"r": {"allOf": [{"$ref": "#/definitions/r"}]}},
+      "properties": {"id": {"type": "string"}, "profile": {"allOf": [{"type": "string"},
+      {"$ref": "#/definitions/r"}], "confluent:tags": ["PII"]}}}`, 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
       name: 'test-cel',
