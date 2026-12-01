@@ -581,7 +581,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
       // otherwise it is walked, and an untyped one is treated as a variant.
       const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
       for (let subschema of schema.allOf!) {
-        if (typed && !isConcrete(resolveReferences(subschema))) {
+        if (typed && isSkippedConjunct(subschema)) {
           continue
         }
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -1096,7 +1096,31 @@ function hasConcreteBranch(branches: DereferencedJSONSchema[], msg: any): boolea
 // A branch with nothing to walk, other than an explicit {} or true, which a field rule rejects
 function isSkippedBranch(schema: DereferencedJSONSchema): boolean {
   const resolved = resolveReferences(schema)
-  return !isConcrete(resolved) && !isEmptySchema(resolved)
+  return !isConcrete(resolved) && !reachesEmptySchema(resolved)
+}
+
+// An allOf conjunct with nothing to walk: a direct {} is skipped, but not one nested in it
+function isSkippedConjunct(schema: DereferencedJSONSchema): boolean {
+  const resolved = resolveReferences(schema)
+  return isEmptySchema(resolved) || (!isConcrete(resolved) && !reachesEmptySchema(resolved))
+}
+
+/**
+ * Whether an explicit {} or true can be reached from the schema through allOf, anyOf, oneOf and
+ * $ref; seen guards a schema that refers back to itself.
+ */
+function reachesEmptySchema(schema: DereferencedJSONSchema,
+                            seen: Set<DereferencedJSONSchema> = new Set()): boolean {
+  const resolved = resolveReferences(schema)
+  if (isEmptySchema(resolved)) {
+    return true
+  }
+  if (resolved == null || typeof resolved !== 'object' || seen.has(resolved)) {
+    return false
+  }
+  seen.add(resolved)
+  return [...COMBINATOR_KEYWORDS].some(k => Array.isArray((resolved as any)[k])
+    && ((resolved as any)[k] as DereferencedJSONSchema[]).some(sub => reachesEmptySchema(sub, seen)))
 }
 
 // Keywords that only annotate a schema; a schema with no others, like {} or true, is empty.

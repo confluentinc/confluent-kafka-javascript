@@ -1797,6 +1797,20 @@ describe('JsonSerializer variant encryption', () => {
       {"$ref": "#/definitions/r"}], "confluent:tags": ["PII"]}}}`, 'PII',
       '{"id": "1", "profile": "secret"}', 1)
   })
+  it('rejects an object with a nested empty branch', async () => {
+    // An empty schema nested in a branch is still reached
+    await expectRejected('{"anyOf": [{"type": "object", "properties": {"label": {"type": "string"}}}, '
+      + '{"anyOf": [{}, {"not": {"type": "null"}}]}], "confluent:tags": ["PII"]}',
+      '{"label": "public", "ssn": "123-45-6789"}')
+  })
+  it('rejects a string with a nested empty conjunct', async () => {
+    await expectRejected('{"allOf": [{"type": "string"}, {"allOf": [{}]}], "confluent:tags": ["PII"]}',
+      '"secret"')
+  })
+  it('rejects an object with an empty branch', async () => {
+    await expectRejected('{"anyOf": [{"type": "object", "properties": {"label": {"type": "string"}}}, {}], '
+      + '"confluent:tags": ["PII"]}', '{"label": "public", "ssn": "123-45-6789"}')
+  })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
       name: 'test-cel',
