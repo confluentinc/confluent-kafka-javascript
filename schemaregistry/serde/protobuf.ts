@@ -830,6 +830,7 @@ export async function transform(ctx: RuleContext, descriptor: DescMessage, msg: 
     return await transformLeaf(ctx, msg, fieldTransform)
   }
   if (msg.$typeName != null) {
+    const variant = msg.$typeName === VARIANT_TYPE_NAME && ctx.currentField() != null
     // Driven by the message's own fields when the runtime descriptor is known, each paired
     // to the schema field by number - see schemaFieldFor.
     for (const runtimeFd of (runtimeDescriptor ?? descriptor).fields) {
@@ -838,11 +839,48 @@ export async function transform(ctx: RuleContext, descriptor: DescMessage, msg: 
         // The schema does not declare this field, so it carries no tags.
         continue
       }
+      if (variant && !hasOwnContext(ctx, descriptor, fd)) {
+        await transformVariantPart(ctx, runtimeFd, msg, fieldTransform)
+        continue
+      }
       await transformField(ctx, fd, runtimeFd, descriptor, msg, fieldTransform)
     }
     return msg
   }
   return await transformLeaf(ctx, msg, fieldTransform)
+}
+
+const VARIANT_TYPE_NAME = 'confluent.type.Variant'
+
+// A variant's metadata and value get their own context only when their own tags match the
+// rule, as in the reference; otherwise they stay in the variant field's, so its tag reaches them.
+function hasOwnContext(ctx: RuleContext, desc: DescMessage, fd: DescField): boolean {
+  const ruleTags = ctx.rule.tags ?? []
+  if (ruleTags.length === 0) {
+    return true
+  }
+  const tags = getInlineTags(fd)
+  for (const tag of ctx.getTags(desc.typeName + '.' + fd.name)) {
+    tags.add(tag)
+  }
+  return !disjoint(new Set<string>(ruleTags), tags)
+}
+
+// Transforms a variant's metadata or value under the variant field's context.
+async function transformVariantPart(ctx: RuleContext, runtimeFd: DescField, msg: any,
+                                    fieldTransform: FieldTransform): Promise<void> {
+  const value = msg[runtimeFd.localName]
+  if (value === undefined) {
+    return
+  }
+  const newValue = await transformLeaf(ctx, value, fieldTransform)
+  if (ctx.rule.kind === 'CONDITION') {
+    if (newValue === false) {
+      throw new RuleConditionError(ctx.rule)
+    }
+  } else {
+    msg[runtimeFd.localName] = newValue
+  }
 }
 
 async function transformField(ctx: RuleContext, fd: DescField, runtimeFd: DescField,
