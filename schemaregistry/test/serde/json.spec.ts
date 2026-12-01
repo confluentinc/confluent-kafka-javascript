@@ -1711,9 +1711,47 @@ describe('JsonSerializer variant encryption', () => {
     expect(await deser.deserialize(topic, bytes))
       .toEqual({id: '1-x', profile: {ssn: '123-45-6789'}})
   })
-  it('rejects a typeless string constraint', async () => {
-    // Value constraints alone do not type a schema; unlike the reference, it is not a string
-    await expectRejected('{"minLength": 3, "confluent:tags": ["PII"]}', '"secret"')
+  it('encrypts a string under a typeless string constraint', async () => {
+    // A string keyword types a string value; any other value is rejected, unlike the reference
+    const schema = '{"minLength": 3, "confluent:tags": ["PII"]}'
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": "secret"}', 1)
+    await expectRejected(schema, '{"ssn": "secret"}', '42', '["secret"]')
+  })
+  it('encrypts a string under a typeless format', async () => {
+    const schema = '{"format": "email", "confluent:tags": ["PII"]}'
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": "secret@x.io"}', 1)
+    await expectRejected(schema, '42')
+  })
+  it('encrypts a string under a typeless pattern', async () => {
+    await expectRoundTrips(variantSchema('{"pattern": "^s", "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string under a typeless maxLength', async () => {
+    await expectRoundTrips(variantSchema('{"maxLength": 10, "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string under mixed typeless constraints', async () => {
+    const schema = '{"minLength": 3, "minimum": 1, "confluent:tags": ["PII"]}'
+    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": "secret"}', 1)
+    await expectRejected(schema, '42')
+  })
+  it('rejects a string under a typeless array constraint', async () => {
+    await expectRejected('{"minItems": 1, "confluent:tags": ["PII"]}', '"secret"')
+  })
+  it('cel field transform sees a string under a typeless string constraint', async () => {
+    let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
+      name: 'test-cel',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITE,
+      type: 'CEL_FIELD',
+      tags: ['PII'],
+      expr: 'value + "-x"',
+    })
+    let deser = new JsonDeserializer(ser.client!, SerdeType.VALUE, {})
+    let bytes = await ser.serialize(topic, {id: '1', profile: 'secret'})
+    expect(await deser.deserialize(topic, bytes)).toEqual({id: '1', profile: 'secret-x'})
+    bytes = await ser.serialize(topic, {id: '1', profile: {ssn: 'secret'}})
+    expect(await deser.deserialize(topic, bytes)).toEqual({id: '1', profile: {ssn: 'secret'}})
   })
   it('rejects a typeless array constraint', async () => {
     await expectRejected('{"minItems": 1, "confluent:tags": ["PII"]}', '["secret"]')

@@ -555,7 +555,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   }
   let fieldCtx = ctx.currentField()
   if (fieldCtx != null) {
-    fieldCtx.type = getType(schema)
+    fieldCtx.type = getValueType(schema, msg)
   }
   if (schema === true) {
     // Accepts any value, as {} does: a field of type ANY, which an executor can reject.
@@ -619,7 +619,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   if (schema.$ref != null) {
     return await transform(ctx, schema.$ref, path, msg, fieldTransform)
   }
-  let type = getType(schema)
+  let type = getValueType(schema, msg)
   switch (type) {
     case FieldType.RECORD:
       if (schema.properties != null) {
@@ -707,8 +707,8 @@ async function transformField(ctx: RuleContext, path: string, propName: string, 
                               fieldTransform: FieldTransform): Promise<void> {
   const fullName = path + '.' + propName
   try {
-    ctx.enterField(msg, fullName, propName, getType(propSchema), getInlineTags(propSchema))
     let value = msg[propName]
+    ctx.enterField(msg, fullName, propName, getValueType(propSchema, value), getInlineTags(propSchema))
     if (value != null) {
       const newVal = await transform(ctx, propSchema, fullName, value, fieldTransform)
       if (ctx.rule.kind === 'CONDITION') {
@@ -1003,6 +1003,22 @@ const STRUCTURAL_KEYWORDS = new Set<string>([
 
 // The keywords of a not or conditional schema, which the walk passes over.
 const PASSED_OVER_KEYWORDS = new Set<string>(['not', 'if', 'then', 'else'])
+
+// The keywords that constrain only a string; an untyped schema with one types a string value.
+const STRING_KEYWORDS = ['minLength', 'maxLength', 'pattern', 'format']
+
+/**
+ * The field type of a value under the schema: an untyped schema with a string keyword types a
+ * string value as STRING, as the reference loads it as a string schema. Other values stay ANY.
+ */
+function getValueType(schema: DereferencedJSONSchema, value: any): FieldType {
+  const type = getType(schema)
+  if (type === FieldType.ANY && typeof value === 'string' && typeof schema === 'object'
+      && schema != null && STRING_KEYWORDS.some(k => k in schema)) {
+    return FieldType.STRING
+  }
+  return type
+}
 
 /**
  * Whether the schema may hold any value, as {}, true and a schema of value constraints only do.
