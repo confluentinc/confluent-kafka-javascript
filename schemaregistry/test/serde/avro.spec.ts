@@ -2666,6 +2666,65 @@ describe('AvroSerializer', () => {
     expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
     Object.values(payload).forEach(expectVariant)
   })
+  it('variant encryption read without the variant', async () => {
+    // A newer reader drops the encrypted variant field and its rule; the writer's ciphertext
+    // must still decode. Several messages, as the old failure depended on the ciphertext.
+    let client = SchemaRegistryClient.newClient({baseURLs: [baseURL], cacheCapacity: 1000})
+    await client.updateConfig(subject, {compatibilityGroup: 'application.version'})
+    let encRule: Rule = {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags: ['PII'],
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+    await client.register(subject, {
+      schemaType: 'AVRO',
+      schema: `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
+        {"name": "payload", "confluent:tags": ["PII"], "type": ${variantType}},
+        {"name": "size", "type": "int"}]}`,
+      metadata: {properties: {'application.version': 'v1'}},
+      ruleSet: {domainRules: [encRule]},
+    }, false)
+    await client.register(subject, {
+      schemaType: 'AVRO',
+      schema: `{"type": "record", "name": "User", "namespace": "example.avro", "fields": [
+        {"name": "height", "type": "int"}]}`,
+      metadata: {properties: {'application.version': 'v2'}},
+      ruleSet: {
+        migrationRules: [{
+          name: 'up',
+          kind: 'TRANSFORM',
+          mode: RuleMode.UPGRADE,
+          type: 'JSONATA',
+          expr: "{'height': $.size}",
+        }],
+      },
+    }, false)
+
+    let ser = new AvroSerializer(client, SerdeType.VALUE, {
+      useLatestWithMetadata: {'application.version': 'v1'},
+      ruleConfig: {secret: 'mysecret'},
+    })
+    let dekClient = fieldEncryptionExecutor.executor.client!
+    let deser = new AvroDeserializer(client, SerdeType.VALUE, {
+      useLatestWithMetadata: {'application.version': 'v2'},
+      ruleConfig: {secret: 'mysecret'},
+    })
+    fieldEncryptionExecutor.executor.client = dekClient
+    for (let i = 0; i < 10; i++) {
+      let bytes = await ser.serialize(topic, {payload: newVariant(), size: 123})
+      let obj2 = await deser.deserialize(topic, bytes)
+      expect(obj2).toEqual(expect.objectContaining({height: 123}))
+      expect(obj2.payload).toBeUndefined()
+    }
+  })
   it('variant encryption with migration', async () => {
     let conf: ClientConfig = {
       baseURLs: [baseURL],

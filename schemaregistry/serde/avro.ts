@@ -384,9 +384,11 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
     } else {
       target = info
     }
-    // Encrypted variant bytes are not a valid Variant, so when domain rules may decrypt them
-    // variants are decoded raw, as the reference does, and only made Variants after the rules.
-    const rawVariants = hasDomainRules(target) && hasVariant((await this.toType(target))[0])
+    // Encrypted variant bytes are not a valid Variant, so when domain rules may decrypt them, or
+    // the writer's may have encrypted them, variants are decoded raw, as the reference does, and
+    // only made Variants after the rules.
+    const rawVariants = (hasDomainRules(target) && hasVariant((await this.toType(target))[0]))
+      || (hasDomainRules(info) && hasVariant((await this.toType(info))[0]))
     const [writer, deps] = await this.toType(info, rawVariants)
 
     let msg: any
