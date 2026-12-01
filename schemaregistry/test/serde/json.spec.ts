@@ -1738,6 +1738,44 @@ describe('JsonSerializer variant encryption', () => {
   it('rejects a string under a typeless array constraint', async () => {
     await expectRejected('{"minItems": 1, "confluent:tags": ["PII"]}', '"secret"')
   })
+  it('rejects a not-only schema', async () => {
+    await expectRejected('{"not": {"type": "null"}, "confluent:tags": ["PII"]}',
+      '"secret"', '42', '{"ssn": "secret"}')
+  })
+  it('rejects an if-only schema', async () => {
+    await expectRejected(
+      '{"if": {"type": "string"}, "then": {"minLength": 1}, "confluent:tags": ["PII"]}', '"secret"', '42')
+  })
+  it('rejects a non-object under typeless properties', async () => {
+    await expectRejected(
+      '{"properties": {"name": {"type": "string"}}, "confluent:tags": ["PII"]}', '"secret"')
+  })
+  it('encrypts a string with a not beside its type', async () => {
+    await expectRoundTrips(variantSchema(
+      '{"type": "string", "not": {"const": "x"}, "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string with an if beside its type', async () => {
+    await expectRoundTrips(variantSchema('{"type": "string", "if": {"minLength": 1}, '
+      + '"then": {"maxLength": 100}, "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string with a not conjunct', async () => {
+    await expectRoundTrips(variantSchema(
+      '{"allOf": [{"type": "string"}, {"not": {"const": "x"}}], "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string with an invalid not branch', async () => {
+    await expectRoundTrips(variantSchema(
+      '{"anyOf": [{"type": "string"}, {"not": {"type": "string"}}], "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string with a valid not branch', async () => {
+    // A valid branch untyped for the value is skipped when another valid branch is concrete
+    await expectRoundTrips(variantSchema(
+      '{"anyOf": [{"type": "string"}, {"not": {"const": "x"}}], "confluent:tags": ["PII"]}'), 'PII',
+      '{"id": "1", "profile": "secret"}', 1)
+  })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
       name: 'test-cel',

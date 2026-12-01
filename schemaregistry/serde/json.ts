@@ -587,16 +587,18 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
       }
     } else if (hasOneOf) {
+      const typed = hasConcreteBranch(schema.oneOf!, msg)
       for (let subschema of schema.oneOf!) {
-        if (validateSubschema(subschema, msg) != null) {
+        if (validateSubschema(subschema, msg) != null && !(typed && isUntypedFor(subschema, msg))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
           break
         }
       }
     } else {
       // anyOf
+      const typed = hasConcreteBranch(schema.anyOf!, msg)
       for (let subschema of schema.anyOf!) {
-        if (validateSubschema(subschema, msg) != null) {
+        if (validateSubschema(subschema, msg) != null && !(typed && isUntypedFor(subschema, msg))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
         }
       }
@@ -995,14 +997,11 @@ function getType(schema: DereferencedJSONSchema): FieldType {
 }
 
 // The keywords that type a schema for the walk: the ones it follows or picks a type by. Value
-// constraints such as minLength or required do not, so a schema with only those is untyped.
+// constraints such as minLength or required, and not and if/then/else, which the walk passes
+// over, do not, so a schema with only those is untyped.
 const STRUCTURAL_KEYWORDS = new Set<string>([
-  'type', 'enum', 'const', 'properties', 'items', 'prefixItems',
-  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
+  'type', 'enum', 'const', 'properties', 'items', 'prefixItems', 'allOf', 'anyOf', 'oneOf', '$ref',
 ])
-
-// The keywords of a not or conditional schema, which the walk passes over.
-const PASSED_OVER_KEYWORDS = new Set<string>(['not', 'if', 'then', 'else'])
 
 // The keywords that constrain only a string; an untyped schema with one types a string value.
 const STRING_KEYWORDS = ['minLength', 'maxLength', 'pattern', 'format']
@@ -1016,6 +1015,11 @@ function getValueType(schema: DereferencedJSONSchema, value: any): FieldType {
   if (type === FieldType.ANY && typeof value === 'string' && typeof schema === 'object'
       && schema != null && STRING_KEYWORDS.some(k => k in schema)) {
     return FieldType.STRING
+  }
+  // A typeless schema with properties says nothing about a value that is not an object
+  if ((type === FieldType.RECORD || type === FieldType.MAP) && typeof schema === 'object'
+      && schema.type == null && value != null && (typeof value !== 'object' || Array.isArray(value))) {
+    return FieldType.ANY
   }
   return type
 }
@@ -1045,7 +1049,19 @@ function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (getType(schema) === FieldType.MAP) {
     return false
   }
-  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
+  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k))
+}
+
+/**
+ * Whether a branch the value is valid against is concrete. A valid branch that is untyped for
+ * the value is then skipped, so it does not reject a value another branch types.
+ */
+function hasConcreteBranch(branches: DereferencedJSONSchema[], msg: any): boolean {
+  return branches.some(b => validateSubschema(b, msg) != null && isConcrete(resolveReferences(b)))
+}
+
+function isUntypedFor(schema: DereferencedJSONSchema, msg: any): boolean {
+  return getValueType(resolveReferences(schema), msg) === FieldType.ANY
 }
 
 /**
