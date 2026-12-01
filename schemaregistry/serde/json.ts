@@ -610,10 +610,15 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
         await transformField(ctx, path, propName, msg, propSchema, fieldTransform)
       }
     }
-    if (hasItemSchemas(schema) && Array.isArray(msg)) {
+    if (isTuple(schema) && Array.isArray(msg)) {
+      msg = await transformTuple(ctx, msg, fieldTransform)
+    } else if (hasItemSchemas(schema) && Array.isArray(msg)) {
       msg = await transformItems(ctx, schema, path, msg, fieldTransform)
     }
     return msg
+  }
+  if (isTuple(schema) && Array.isArray(msg)) {
+    return await transformTuple(ctx, msg, fieldTransform)
   }
   if ((hasItemSchemas(schema) || schema.type === 'array') && Array.isArray(msg)) {
     return await transformItems(ctx, schema, path, msg, fieldTransform)
@@ -675,9 +680,29 @@ async function transformItems(ctx: RuleContext, schema: DereferencedJSONSchema, 
                               msg: any[], fieldTransform: FieldTransform): Promise<any[]> {
   const result: any[] = []
   for (let i = 0; i < msg.length; i++) {
-    result.push(await transform(ctx, itemSchema(schema, i), path, msg[i], fieldTransform))
+    result.push(await transform(ctx, itemSchema(schema), path, msg[i], fieldTransform))
   }
   return result
+}
+
+/**
+ * Hands a non-empty tuple to a rule whole, as an ARRAY, as the reference does: its elements are
+ * not walked, so a tagged one is rejected by ENCRYPT and an untagged one is left as it is.
+ */
+async function transformTuple(ctx: RuleContext, msg: any[], fieldTransform: FieldTransform): Promise<any> {
+  const fieldCtx = ctx.currentField()
+  if (fieldCtx == null || msg.length === 0) {
+    return msg
+  }
+  fieldCtx.type = FieldType.ARRAY
+  return await transformLeaf(ctx, msg, fieldTransform)
+}
+
+/**
+ * Whether an array schema is a tuple: items as a list, or prefixItems.
+ */
+function isTuple(schema: any): boolean {
+  return Array.isArray(schema.items) || Array.isArray(schema.prefixItems)
 }
 
 /**
@@ -688,20 +713,11 @@ function hasItemSchemas(schema: any): boolean {
 }
 
 /**
- * The schema of an array's element: the one for all items, else the tuple's, else the one for
- * the items after the tuple. An element with none of them may hold any value.
+ * The schema of an element of an array that is not a tuple: the one for all items. An element
+ * with none (additionalItems applies only after a tuple) may hold any value.
  */
-function itemSchema(schema: any, index: number): DereferencedJSONSchema {
-  const tuple = Array.isArray(schema.prefixItems) ? schema.prefixItems
-    : Array.isArray(schema.items) ? schema.items : null
-  if (tuple == null) {
-    return schema.items ?? true
-  }
-  if (index < tuple.length) {
-    return tuple[index]
-  }
-  const additional = tuple === schema.prefixItems ? schema.items : schema.additionalItems
-  return additional ?? true
+function itemSchema(schema: any): DereferencedJSONSchema {
+  return schema.items ?? true
 }
 
 async function transformField(ctx: RuleContext, path: string, propName: string, msg: any,
@@ -1043,7 +1059,7 @@ function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (schema == null || typeof schema === 'boolean' || schema.$ref != null) {
     return false
   }
-  if (schema.type === 'array' && !hasItemSchemas(schema)) {
+  if ((schema.type === 'array' && !hasItemSchemas(schema)) || isTuple(schema)) {
     return false
   }
   if (getType(schema) === FieldType.MAP) {

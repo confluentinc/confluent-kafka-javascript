@@ -1810,10 +1810,27 @@ describe('JsonSerializer variant encryption', () => {
     await expectRejected(schema, '["secret"]')
     await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": []}', 0)
   })
-  it('encrypts a tuple array element and rejects one past it', async () => {
-    const schema = '{"type": "array", "items": [{"type": "string"}], "confluent:tags": ["PII"]}'
-    await expectRoundTrips(variantSchema(schema), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
-    await expectRejected(schema, '["secret", 42]')
+  it('rejects a tagged tuple', async () => {
+    // A tuple is not walked: a tagged one is handed to the rule whole, as the reference does
+    await expectRejectedAs('ARRAY',
+      '{"type": "array", "items": [{"type": "string"}, {"type": "string"}], "confluent:tags": ["PII"]}',
+      '["Ada", "Lovelace"]')
+  })
+  it('rejects a tagged prefixItems tuple', async () => {
+    let ser = await newSerializer(`{"$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object", "properties": {"id": {"type": "string"}, "profile": {"type": "array",
+      "prefixItems": [{"type": "string"}], "confluent:tags": ["PII"]}}}`, 'PII')
+    await expect(ser.serialize(topic, {id: '1', profile: ['secret']}))
+      .rejects.toThrow('type ARRAY not supported for encryption')
+  })
+  it('passes an empty tagged tuple', async () => {
+    await expectRoundTrips(variantSchema('{"type": "array", "items": [{"type": "string"}], '
+      + '"confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": []}', 0)
+  })
+  it('leaves an untagged tuple unchanged', async () => {
+    await expectRoundTrips(variantSchema('{"type": "array", "items": [{"type": "array", '
+      + '"items": {"type": "string"}}, {}, {"type": "object"}]}'), 'PII',
+      '{"id": "1", "profile": [["a", "b"], null, {"k": 1}]}', 0)
   })
   it('rejects an object without properties', async () => {
     // No property is declared to walk, so the object is rejected whole
