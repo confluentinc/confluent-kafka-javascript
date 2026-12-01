@@ -1013,11 +1013,14 @@ function getType(schema: DereferencedJSONSchema): FieldType {
 }
 
 // The keywords that type a schema for the walk: the ones it follows or picks a type by. Value
-// constraints such as minLength or required, and not and if/then/else, which the walk passes
-// over, do not, so a schema with only those is untyped.
+// constraints such as minLength or required do not, so a schema with only those is untyped.
 const STRUCTURAL_KEYWORDS = new Set<string>([
-  'type', 'enum', 'const', 'properties', 'items', 'prefixItems', 'allOf', 'anyOf', 'oneOf', '$ref',
+  'type', 'enum', 'const', 'properties', 'items', 'prefixItems',
+  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ])
+
+// The keywords of a not or conditional schema, which the walk passes over.
+const PASSED_OVER_KEYWORDS = new Set<string>(['not', 'if', 'then', 'else'])
 
 // The keywords that constrain only a string; an untyped schema with one types a string value.
 const STRING_KEYWORDS = ['minLength', 'maxLength', 'pattern', 'format']
@@ -1065,7 +1068,7 @@ function isConcrete(schema: DereferencedJSONSchema): boolean {
   if (getType(schema) === FieldType.MAP) {
     return false
   }
-  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k))
+  return Object.keys(schema).some(k => STRUCTURAL_KEYWORDS.has(k) && !PASSED_OVER_KEYWORDS.has(k))
 }
 
 /**

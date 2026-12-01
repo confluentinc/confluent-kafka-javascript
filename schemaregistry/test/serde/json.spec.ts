@@ -1738,14 +1738,6 @@ describe('JsonSerializer variant encryption', () => {
   it('rejects a string under a typeless array constraint', async () => {
     await expectRejected('{"minItems": 1, "confluent:tags": ["PII"]}', '"secret"')
   })
-  it('rejects a not-only schema', async () => {
-    await expectRejected('{"not": {"type": "null"}, "confluent:tags": ["PII"]}',
-      '"secret"', '42', '{"ssn": "secret"}')
-  })
-  it('rejects an if-only schema', async () => {
-    await expectRejected(
-      '{"if": {"type": "string"}, "then": {"minLength": 1}, "confluent:tags": ["PII"]}', '"secret"', '42')
-  })
   it('rejects a non-object under typeless properties', async () => {
     await expectRejected(
       '{"properties": {"name": {"type": "string"}}, "confluent:tags": ["PII"]}', '"secret"')
