@@ -1828,6 +1828,15 @@ describe('JsonSerializer variant encryption', () => {
     await expectRejected('{"type": "array", "items": {"type": "string"}, "allOf": [{}], '
       + '"confluent:tags": ["PII"]}', '["secret"]')
   })
+  it('encrypts a string beside own properties it does not fit', async () => {
+    // Own properties count only for an object value, so the minLength conjunct types the string
+    await expectRoundTrips(variantSchema('{"allOf": [{"minLength": 1}], "properties": {"x": '
+      + '{"type": "string"}}, "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('encrypts a string beside own items it does not fit', async () => {
+    await expectRoundTrips(variantSchema('{"anyOf": [{"minLength": 1}], "items": {"type": "string"}, '
+      + '"confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": "secret"}', 1)
+  })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
       name: 'test-cel',

@@ -581,7 +581,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
       // or the node's own items or properties are; otherwise it is walked, and an untyped one
       // is treated as a variant. A direct {} is skipped only beside a concrete conjunct.
       const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
-      const ownWalk = hasOwnWalk(schema)
+      const ownWalk = hasOwnWalk(schema, msg)
       for (let subschema of schema.allOf!) {
         if ((typed && isSkippedConjunct(subschema)) || (ownWalk && isSkippedBranch(subschema))) {
           continue
@@ -589,7 +589,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
       }
     } else if (hasOneOf) {
-      const typed = hasConcreteBranch(schema.oneOf!, msg) || hasOwnWalk(schema)
+      const typed = hasConcreteBranch(schema.oneOf!, msg) || hasOwnWalk(schema, msg)
       for (let subschema of schema.oneOf!) {
         if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -598,7 +598,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
       }
     } else {
       // anyOf
-      const typed = hasConcreteBranch(schema.anyOf!, msg) || hasOwnWalk(schema)
+      const typed = hasConcreteBranch(schema.anyOf!, msg) || hasOwnWalk(schema, msg)
       for (let subschema of schema.anyOf!) {
         if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -1095,11 +1095,14 @@ function hasConcreteBranch(branches: DereferencedJSONSchema[], msg: any): boolea
   return branches.some(b => validateSubschema(b, msg) != null && isConcrete(resolveReferences(b)))
 }
 
-// Whether a node with a combinator has its own single items schema or declared properties to
-// walk beside it; its own leaf type does not count.
-function hasOwnWalk(schema: any): boolean {
-  return (schema.items != null && !Array.isArray(schema.items))
-    || (schema.properties != null && Object.keys(schema.properties).length > 0)
+// Whether a node with a combinator has its own single items schema for an array value, or
+// declared properties for an object value, to walk beside it; its own leaf type does not count.
+function hasOwnWalk(schema: any, msg: any): boolean {
+  if (Array.isArray(msg)) {
+    return schema.items != null && !Array.isArray(schema.items)
+  }
+  return msg != null && typeof msg === 'object'
+    && schema.properties != null && Object.keys(schema.properties).length > 0
 }
 
 // A branch with nothing to walk, other than an explicit {} or true, which a field rule rejects
