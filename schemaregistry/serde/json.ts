@@ -577,17 +577,19 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
   const hasOneOf = schema.oneOf != null && schema.oneOf.length > 0
   if (hasAllOf || hasAnyOf || hasOneOf) {
     if (hasAllOf) {
-      // A conjunct that declares nothing to walk is skipped when another conjunct is concrete;
-      // otherwise it is walked, and an untyped one is treated as a variant.
+      // A conjunct that declares nothing to walk is skipped when another conjunct is concrete,
+      // or the node's own items or properties are; otherwise it is walked, and an untyped one
+      // is treated as a variant. A direct {} is skipped only beside a concrete conjunct.
       const typed = schema.allOf!.some(s => isConcrete(resolveReferences(s)))
+      const ownWalk = hasOwnWalk(schema)
       for (let subschema of schema.allOf!) {
-        if (typed && isSkippedConjunct(subschema)) {
+        if ((typed && isSkippedConjunct(subschema)) || (ownWalk && isSkippedBranch(subschema))) {
           continue
         }
         msg = await transform(ctx, subschema, path, msg, fieldTransform)
       }
     } else if (hasOneOf) {
-      const typed = hasConcreteBranch(schema.oneOf!, msg)
+      const typed = hasConcreteBranch(schema.oneOf!, msg) || hasOwnWalk(schema)
       for (let subschema of schema.oneOf!) {
         if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -596,7 +598,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
       }
     } else {
       // anyOf
-      const typed = hasConcreteBranch(schema.anyOf!, msg)
+      const typed = hasConcreteBranch(schema.anyOf!, msg) || hasOwnWalk(schema)
       for (let subschema of schema.anyOf!) {
         if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
@@ -1091,6 +1093,13 @@ const COMBINATOR_KEYWORDS = new Set<string>(['allOf', 'anyOf', 'oneOf'])
  */
 function hasConcreteBranch(branches: DereferencedJSONSchema[], msg: any): boolean {
   return branches.some(b => validateSubschema(b, msg) != null && isConcrete(resolveReferences(b)))
+}
+
+// Whether a node with a combinator has its own single items schema or declared properties to
+// walk beside it; its own leaf type does not count.
+function hasOwnWalk(schema: any): boolean {
+  return (schema.items != null && !Array.isArray(schema.items))
+    || (schema.properties != null && Object.keys(schema.properties).length > 0)
 }
 
 // A branch with nothing to walk, other than an explicit {} or true, which a field rule rejects

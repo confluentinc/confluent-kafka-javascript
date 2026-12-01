@@ -1622,7 +1622,7 @@ describe('JsonSerializer variant encryption', () => {
   }
 
   // Serializes message, checks the number of encryptions, and checks it reads back unchanged.
-  async function expectRoundTrips(schema: string, tag: string, message: string,
+  async function expectRoundTrips(schema: string, tag: string | null, message: string,
                                   encryptions: number) {
     let ser = await newSerializer(schema, tag)
     let dekClient = fieldEncryptionExecutor.executor.client!
@@ -1810,6 +1810,23 @@ describe('JsonSerializer variant encryption', () => {
   it('rejects an object with an empty branch', async () => {
     await expectRejected('{"anyOf": [{"type": "object", "properties": {"label": {"type": "string"}}}, {}], '
       + '"confluent:tags": ["PII"]}', '{"label": "public", "ssn": "123-45-6789"}')
+  })
+  it('encrypts own items beside a constraint-only conjunct', async () => {
+    // The node's own items count as concrete, so the constraint is skipped and the items walked
+    await expectRoundTrips(variantSchema('{"type": "array", "items": {"type": "string"}, '
+      + '"allOf": [{"minItems": 1}], "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+  })
+  it('encrypts own items beside a constraint-only branch', async () => {
+    await expectRoundTrips(variantSchema('{"type": "array", "items": {"type": "string"}, '
+      + '"anyOf": [{"minItems": 1}], "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+  })
+  it('encrypts own properties beside a constraint-only branch under an untagged rule', async () => {
+    await expectRoundTrips(variantSchema('{"type": "object", "anyOf": [{"required": ["pin"]}], '
+      + '"properties": {"pin": {"type": "string"}}}'), null, '{"id": "1", "profile": {"pin": "secret"}}', 2)
+  })
+  it('rejects own items beside an empty conjunct', async () => {
+    await expectRejected('{"type": "array", "items": {"type": "string"}, "allOf": [{}], '
+      + '"confluent:tags": ["PII"]}', '["secret"]')
   })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
