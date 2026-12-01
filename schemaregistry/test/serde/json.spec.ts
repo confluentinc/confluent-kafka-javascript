@@ -1776,6 +1776,23 @@ describe('JsonSerializer variant encryption', () => {
       '{"anyOf": [{"type": "string"}, {"not": {"const": "x"}}], "confluent:tags": ["PII"]}'), 'PII',
       '{"id": "1", "profile": "secret"}', 1)
   })
+  it('encrypts an array with an itemless array branch', async () => {
+    // A valid branch with nothing to walk is skipped when another valid branch is concrete
+    await expectRoundTrips(variantSchema('{"anyOf": [{"type": "array", "items": {"type": "string"}}, '
+      + '{"type": "array"}], "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+  })
+  it('encrypts an array with a constraint-only branch', async () => {
+    await expectRoundTrips(variantSchema('{"anyOf": [{"type": "array", "items": {"type": "string"}}, '
+      + '{"minItems": 1}], "confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": ["secret"]}', 1)
+  })
+  it('encrypts a string with an invalid object branch', async () => {
+    await expectRoundTrips(variantSchema('{"anyOf": [{"type": "string"}, {"type": "object"}], '
+      + '"confluent:tags": ["PII"]}'), 'PII', '{"id": "1", "profile": "secret"}', 1)
+  })
+  it('rejects a string with an empty branch', async () => {
+    // An explicit {} branch is not skipped, as in the reference
+    await expectRejected('{"anyOf": [{"type": "string"}, {}], "confluent:tags": ["PII"]}', '"secret"')
+  })
   it('cel field transform sees a string under a typeless string constraint', async () => {
     let ser = await newSerializer(variantSchema('{"minLength": 3, "confluent:tags": ["PII"]}'), null, {
       name: 'test-cel',

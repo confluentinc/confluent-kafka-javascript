@@ -589,7 +589,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
     } else if (hasOneOf) {
       const typed = hasConcreteBranch(schema.oneOf!, msg)
       for (let subschema of schema.oneOf!) {
-        if (validateSubschema(subschema, msg) != null && !(typed && isUntypedFor(subschema, msg))) {
+        if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
           break
         }
@@ -598,7 +598,7 @@ async function transform(ctx: RuleContext, schema: DereferencedJSONSchema, path:
       // anyOf
       const typed = hasConcreteBranch(schema.anyOf!, msg)
       for (let subschema of schema.anyOf!) {
-        if (validateSubschema(subschema, msg) != null && !(typed && isUntypedFor(subschema, msg))) {
+        if (validateSubschema(subschema, msg) != null && !(typed && isSkippedBranch(subschema))) {
           msg = await transform(ctx, subschema, path, msg, fieldTransform)
         }
       }
@@ -1069,15 +1069,31 @@ function isConcrete(schema: DereferencedJSONSchema): boolean {
 }
 
 /**
- * Whether a branch the value is valid against is concrete. A valid branch that is untyped for
- * the value is then skipped, so it does not reject a value another branch types.
+ * Whether a branch the value is valid against is concrete. A valid branch that is not concrete
+ * is then skipped (see isSkippedBranch), as an allOf conjunct is.
  */
 function hasConcreteBranch(branches: DereferencedJSONSchema[], msg: any): boolean {
   return branches.some(b => validateSubschema(b, msg) != null && isConcrete(resolveReferences(b)))
 }
 
-function isUntypedFor(schema: DereferencedJSONSchema, msg: any): boolean {
-  return getValueType(resolveReferences(schema), msg) === FieldType.ANY
+// A branch with nothing to walk, other than an explicit {} or true, which a field rule rejects
+function isSkippedBranch(schema: DereferencedJSONSchema): boolean {
+  const resolved = resolveReferences(schema)
+  return !isConcrete(resolved) && !isEmptySchema(resolved)
+}
+
+// Keywords that only annotate a schema; a schema with no others, like {} or true, is empty.
+const ANNOTATION_KEYWORDS = new Set<string>([
+  'title', 'description', '$comment', 'default', 'examples', 'readOnly', 'writeOnly', 'deprecated',
+  '$id', '$schema', '$anchor', 'definitions', '$defs',
+])
+
+function isEmptySchema(schema: DereferencedJSONSchema): boolean {
+  if (typeof schema === 'boolean') {
+    return schema
+  }
+  return schema != null
+    && Object.keys(schema).every(k => ANNOTATION_KEYWORDS.has(k) || k.startsWith('confluent:'))
 }
 
 /**
