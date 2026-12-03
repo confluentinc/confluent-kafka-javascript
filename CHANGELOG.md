@@ -1,4 +1,4 @@
-# confluent-kafka-javascript 1.11.1
+# confluent-kafka-javascript 1.11.1-rc1
 
 ## Enhancements
 1. Add prebuilt binaries for Node.js 26 (#566)
