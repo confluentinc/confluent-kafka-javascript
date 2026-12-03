@@ -104,7 +104,7 @@ blocks:
       prologue:
         commands:
           - export CKJS_LINKING=dynamic
-          - npm run install-from-source
+          - JOBS=2 npm run install-from-source
           - if [[ $(command cache) ]]; then cache store; fi
       jobs:
         - name: "Test"
