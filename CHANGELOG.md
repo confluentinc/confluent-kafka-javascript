@@ -1,4 +1,4 @@
-# confluent-kafka-javascript 1.11.1-rc1
+# confluent-kafka-javascript 1.11.1
 
 ## Enhancements
 1. References librdkafka 2.16.0. Refer to the [librdkafka 2.16.0 release notes](https://github.com/confluentinc/librdkafka/releases/tag/v2.16.0) for more information.
