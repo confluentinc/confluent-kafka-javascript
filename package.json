@@ -71,10 +71,10 @@
     "serialize-javascript": "^7.0.5",
     "uuid": "^11.1.1",
     "diff": "^8.0.3",
-    "node-releases": "2.0.65",
+    "node-releases": "2.0.66",
     "browserslist": "4.29.6",
-    "baseline-browser-mapping": "2.11.39",
-    "electron-to-chromium": "1.5.493",
+    "baseline-browser-mapping": "2.11.40",
+    "electron-to-chromium": "1.5.495",
     "@istanbuljs/load-nyc-config": {
       "js-yaml": "3.15.2"
     }
