@@ -122,7 +122,7 @@ producerRun().then(consumerRun).catch(console.error);
   - `producer.on()` and `producer.events` are not defined (`undefined`).
   - The `Partitioners` export is not provided. See `createPartitioner` in [Producer Configuration Changes](#producer-configuration-changes) for choosing a partitioner.
 
-  Some of the same information can be obtained through callbacks set in the configuration outside the `kafkaJS` block, for example `rebalance_cb` for rebalances and `stats_cb` for statistics. See the [librdkafka CONFIGURATION table](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md).
+  Some of the same information can be obtained through callbacks set in the configuration outside the `kafkaJS` block, for example `rebalance_cb` for rebalances and `stats_cb` for statistics. `stats_cb` also needs a non-zero `statistics.interval.ms`, because the default `0` disables statistics. See the [librdkafka CONFIGURATION table](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md).
 
 
 ### Producer
