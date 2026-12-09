@@ -114,6 +114,17 @@ producerRun().then(consumerRun).catch(console.error);
   | outer config                  | {}                                   | The configuration outside the kafkaJS block can contain any of the keys present in the [librdkafka CONFIGURATION table](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md).                                                                                                                                                                                                        |
 
 
+#### Instrumentation events and `Partitioners`
+
+  KafkaJS [instrumentation events](https://kafka.js.org/docs/instrumentation-events) are not available.
+
+  - `consumer.on()` and `consumer.events` throw a "Not implemented" error.
+  - `producer.on()` and `producer.events` are not defined (`undefined`).
+  - The `Partitioners` export is not provided. See `createPartitioner` in [Producer Configuration Changes](#producer-configuration-changes) for choosing a partitioner.
+
+  Some of the same information can be obtained through callbacks set in the configuration outside the `kafkaJS` block, for example `rebalance_cb` for rebalances and `stats_cb` for statistics. See the [librdkafka CONFIGURATION table](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md).
+
+
 ### Producer
 
 #### Producer Configuration Changes
