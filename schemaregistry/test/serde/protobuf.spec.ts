@@ -1,6 +1,7 @@
-import {afterEach, describe, expect, it} from '@jest/globals';
+import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import {ClientConfig} from "../../rest-service";
 import {
+  newFileRegistry,
   ProtobufDeserializer, ProtobufDeserializerConfig,
   ProtobufSerializer, ProtobufSerializerConfig,
 } from "../../serde/protobuf";
@@ -22,13 +23,16 @@ import {
   SchemaRegistryClient
 } from "../../schemaregistry-client";
 import {LocalKmsDriver} from "../../rules/encryption/localkms/local-driver";
-import {EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
+import {Cryptor, DekFormat, EncryptionExecutor, FieldEncryptionExecutor} from "../../rules/encryption/encrypt-executor";
 import {AuthorSchema, file_test_schemaregistry_serde_example, PizzaSchema} from "./test/example_pb";
 import {DecimalSchema, file_confluent_type_decimal} from "../../confluent/type/decimal_pb";
-import {create, toBinary} from "@bufbuild/protobuf";
+import {VariantSchema} from "../../confluent/type/variant_pb";
+import {field_meta, MetaSchema} from "../../confluent/meta_pb";
+import {create, setExtension, toBinary} from "@bufbuild/protobuf";
 import {
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
+  FieldOptionsSchema,
   FileDescriptorProtoSchema
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -475,6 +479,162 @@ describe('ProtobufSerializer', () => {
     let obj2 = await deser.deserialize(topic, bytes)
     expect(obj2).toEqual(obj)
   })
+  const singularVariant = {
+    label: FieldDescriptorProto_Label.OPTIONAL,
+    typeName: '.confluent.type.Variant',
+  }
+  const repeatedVariant = {
+    label: FieldDescriptorProto_Label.REPEATED,
+    typeName: '.confluent.type.Variant',
+  }
+  const mapVariant = {
+    label: FieldDescriptorProto_Label.REPEATED,
+    typeName: '.test.Doc.PayloadEntry',
+  }
+  const mapEntry = [{
+    name: 'PayloadEntry',
+    field: [
+      { name: 'key', number: 1, type: FieldDescriptorProto_Type.STRING,
+        label: FieldDescriptorProto_Label.OPTIONAL },
+      { name: 'value', number: 2, type: FieldDescriptorProto_Type.MESSAGE,
+        label: FieldDescriptorProto_Label.OPTIONAL, typeName: '.confluent.type.Variant' },
+    ],
+    options: { mapEntry: true },
+  }]
+
+  for (const [desc, tags] of [['', ['PII']], ['untagged ', []]] as [string, string[]][]) {
+    it(`${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(singularVariant, [],
+        newVariant => newVariant(), 2, encryptRule(tags))
+      expectVariant(payload)
+    })
+    it(`repeated ${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(repeatedVariant, [],
+        newVariant => [newVariant(), newVariant()], 4, encryptRule(tags))
+      expect(payload.length).toEqual(2)
+      payload.forEach(expectVariant)
+    })
+    it(`map ${desc}variant encryption`, async () => {
+      const payload = await roundTripVariantPayload(mapVariant, mapEntry,
+        newVariant => ({ a: newVariant(), b: newVariant() }), 4, encryptRule(tags))
+      expect(Object.keys(payload).sort()).toEqual(['a', 'b'])
+      Object.values(payload).forEach(expectVariant)
+    })
+  }
+  it('variant untagged cel field transform reaches the bytes', async () => {
+    // An untagged rule walks into the variant, so it sees value as BYTES (int8 5 here)
+    CelFieldExecutor.register()
+    const payload = await roundTripVariantPayload(singularVariant, [], newVariant => newVariant(), 0, {
+      name: 'test-cel',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITE,
+      type: 'CEL_FIELD',
+      expr: 'typeName == "BYTES" && name == "value" ? b"\\x0c\\x05" : value',
+    })
+    expect(Buffer.from(payload.metadata)).toEqual(Buffer.from([1, 0, 0]))
+    expect(Buffer.from(payload.value)).toEqual(Buffer.from([0x0c, 0x05]))
+  })
+
+  function encryptRule(tags: string[]): Rule {
+    return {
+      name: 'test-encrypt',
+      kind: 'TRANSFORM',
+      mode: RuleMode.WRITEREAD,
+      type: 'ENCRYPT',
+      tags,
+      params: {
+        'encrypt.kek.name': 'kek1',
+        'encrypt.kms.type': 'local-kms',
+        'encrypt.kms.key.id': 'mykey',
+      },
+      onFailure: 'ERROR,ERROR'
+    }
+  }
+
+  function expectVariant(variant: any) {
+    expect(Buffer.from(variant.metadata)).toEqual(Buffer.from([1, 0, 0]))
+    expect(Buffer.from(variant.value)).toEqual(Buffer.from([0]))
+  }
+
+  // Writes message Doc { <payload> payload = 1 [(confluent.field_meta) = { tags: ["PII"] }]; }
+  // under rule, checks the number of encryptions, and returns the payload read back.
+  async function roundTripVariantPayload(payloadField: object, nestedType: object[],
+                                         payload: (newVariant: () => any) => any,
+                                         encryptions: number, rule: Rule): Promise<any> {
+    let conf: ClientConfig = {
+      baseURLs: [baseURL],
+      cacheCapacity: 1000
+    }
+    let client = SchemaRegistryClient.newClient(conf)
+    let serConfig: ProtobufSerializerConfig = {
+      useLatestVersion: true,
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let ser = new ProtobufSerializer(client, SerdeType.VALUE, serConfig)
+    let dekClient = fieldEncryptionExecutor.executor.client!
+
+    let ruleSet: RuleSet = {
+      domainRules: [rule]
+    }
+
+    const fieldOptions = create(FieldOptionsSchema)
+    setExtension(fieldOptions, field_meta, create(MetaSchema, { tags: ['PII'] }))
+    const fileDescProto = create(FileDescriptorProtoSchema, {
+      name: 'doc.proto',
+      package: 'test',
+      syntax: 'proto3',
+      dependency: ['confluent/meta.proto', 'confluent/type/variant.proto'],
+      messageType: [{
+        name: 'Doc',
+        field: [{
+          name: 'payload',
+          number: 1,
+          type: FieldDescriptorProto_Type.MESSAGE,
+          options: fieldOptions,
+          ...payloadField,
+        }],
+        nestedType,
+      }],
+    })
+    let info: SchemaInfo = {
+      schemaType: 'PROTOBUF',
+      schema: Buffer.from(toBinary(FileDescriptorProtoSchema, fileDescProto)).toString('base64'),
+      ruleSet
+    }
+    await client.register(subject, info, false)
+
+    const docDesc = newFileRegistry(fileDescProto, new Map()).getMessage('test.Doc')!
+    ser.registry.add(docDesc)
+    const newVariant = () => create(VariantSchema, {
+      metadata: new Uint8Array([1, 0, 0]),
+      value: new Uint8Array([0]),
+    })
+    let obj: any = create(docDesc, {
+      payload: payload(newVariant)
+    })
+    const encrypt = jest.spyOn(Cryptor.prototype, 'encrypt')
+    let bytes: Buffer
+    try {
+      bytes = await ser.serialize(topic, obj)
+      // The local KMS also calls Cryptor.encrypt, with AES128_GCM, to wrap a new DEK.
+      expect(encrypt.mock.contexts
+        .filter(c => (c as Cryptor).dekFormat === DekFormat.AES256_GCM).length).toEqual(encryptions)
+    } finally {
+      encrypt.mockRestore()
+    }
+
+    let deserConfig: ProtobufDeserializerConfig = {
+      ruleConfig: {
+        secret: 'mysecret'
+      }
+    }
+    let deser = new ProtobufDeserializer(client, SerdeType.VALUE, deserConfig)
+    fieldEncryptionExecutor.executor.client = dekClient
+    let obj2 = await deser.deserialize(topic, bytes)
+    return obj2.payload
+  }
 
   it('cel decimal passes', async () => {
     const client = SchemaRegistryClient.newClient({ baseURLs: [baseURL], cacheCapacity: 1000 })
