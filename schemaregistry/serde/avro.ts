@@ -75,6 +75,15 @@ function withVariantLogicalType(opts: AvroSerdeConfig): AvroSerdeConfig {
   }
 }
 
+/**
+ * Drop the `variant` logical type from forSchema options, so a variant decodes as its raw
+ * `{metadata, value}` record. Encrypted bytes are not a valid Variant until they are decrypted.
+ */
+function withoutVariantLogicalType(opts: AvroSerdeConfig): AvroSerdeConfig {
+  const { variant: _, ...logicalTypes } = opts?.logicalTypes ?? {}
+  return { ...opts, logicalTypes }
+}
+
 type TypeHook = (schema: avro.Schema, opts: ForSchemaOptions) => Type | undefined
 
 export type AvroSerdeConfig = Partial<ForSchemaOptions>
@@ -369,7 +378,18 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
     if (readerMeta != null) {
       migrations = await this.getMigrations(subject, info, readerMeta)
     }
-    const [writer, deps] = await this.toType(info)
+    let target: SchemaInfo
+    if (readerMeta != null) {
+      target = readerMeta
+    } else {
+      target = info
+    }
+    // Encrypted variant bytes are not a valid Variant, so when domain rules may decrypt them, or
+    // the writer's may have encrypted them, variants are decoded raw, as the reference does, and
+    // only made Variants after the rules.
+    const rawVariants = (hasDomainRules(target) && hasVariant((await this.toType(target))[0]))
+      || (hasDomainRules(info) && hasVariant((await this.toType(info))[0]))
+    const [writer, deps] = await this.toType(info, rawVariants)
 
     let msg: any
     const msgBytes = payload
@@ -381,7 +401,7 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
         msg = msgBytes
       } else {
         if (readerMeta != null) {
-          const [reader, ] = await this.toType(readerMeta)
+          const [reader, ] = await this.toType(readerMeta, rawVariants)
           if (reader.equals(writer)) {
             msg = reader.fromBuffer(msgBytes)
           } else {
@@ -392,15 +412,12 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
         }
       }
     }
-    let target: SchemaInfo
-    if (readerMeta != null) {
-      target = readerMeta
-    } else {
-      target = info
-    }
     msg = await this.executeRules(
       subject, topic, RuleMode.READ, null, target, msg, getInlineTags(info, deps),
       [...deps.values()])
+    if (rawVariants) {
+      msg = toVariants((await this.toType(target))[0], msg)
+    }
     return msg
   }
 
@@ -409,12 +426,12 @@ export class AvroDeserializer extends Deserializer implements AvroSerde {
     return await transform(ctx, schema, msg, fieldTransform)
   }
 
-  async toType(info: SchemaInfo): Promise<[Type, Map<string, string>]> {
+  async toType(info: SchemaInfo, rawVariants: boolean = false): Promise<[Type, Map<string, string>]> {
     return toType(this.client, this.conf as AvroDeserializerConfig, this, info, async (client, info) => {
       const deps = new Map<string, string>()
       await this.resolveReferences(client, info, deps)
       return deps
-    })
+    }, rawVariants)
   }
 
   async getRecordName(info?: SchemaInfo): Promise<string> {
@@ -508,8 +525,11 @@ async function toType(
   serde: AvroSerde,
   info: SchemaInfo,
   refResolver: RefResolver,
+  rawVariants: boolean = false,
 ): Promise<[Type, Map<string, string>]> {
-  let tuple = serde.schemaToTypeCache.get(schemaCacheKey(info))
+  const cacheKey = (rawVariants ? 'raw-variants:' : '') + schemaCacheKey(info)
+  const logicalTypes = rawVariants ? withoutVariantLogicalType : withVariantLogicalType
+  let tuple = serde.schemaToTypeCache.get(cacheKey)
   if (tuple != null) {
     return tuple
   }
@@ -523,7 +543,7 @@ async function toType(
     const avroOpts = opts as AvroSerdeConfig
     deps.forEach((schema, _name) => {
       avroOpts.typeHook = userHook
-      avro.Type.forSchema(JSON.parse(schema), withVariantLogicalType(avroOpts))
+      avro.Type.forSchema(JSON.parse(schema), logicalTypes(avroOpts))
     })
     if (userHook) {
       return userHook(schema, opts)
@@ -532,11 +552,11 @@ async function toType(
   }
 
   const avroOpts = conf
-  let type = avro.Type.forSchema(JSON.parse(info.schema), withVariantLogicalType({
+  let type = avro.Type.forSchema(JSON.parse(info.schema), logicalTypes({
     ...avroOpts,
     typeHook: addReferencedSchemas(avroOpts?.typeHook),
   }))
-  serde.schemaToTypeCache.set(schemaCacheKey(info), [type, deps])
+  serde.schemaToTypeCache.set(cacheKey, [type, deps])
   return [type, deps]
 }
 
@@ -626,18 +646,15 @@ async function transform(ctx: RuleContext, schema: Type, msg: any, fieldTransfor
       }
       return record
     case 'logical:variant':
-      // A variant is a record of two bytes fields, and a field transform visits primitive
-      // leaves only - so every other client, Java included, leaves a variant field alone. JS
-      // reached it by accident: avsc wraps the record in a LogicalType, so its typeName is
-      // 'logical:variant' rather than 'record' and it missed the case above, falling through
-      // to default: where a tag-matching rule was applied to the whole variant. Harmless for a
-      // condition (it evaluated and passed, which is what a skip looks like) but an error for a
-      // transform, because the rule's result could not be encoded back.
-      //
-      // Java recurses into metadata/value here rather than returning early; the two are
-      // equivalent, because both fields are untagged bytes leaves and nothing can fire on them.
-      // Returning the Variant is the honest form in JS, where the logical type has already
-      // decoded it and the underlying record is no longer addressable.
+      // A variant goes to a tag-matching rule whole, as a RECORD: a Variant on write, its raw
+      // {metadata, value} record on read when field encryption applies (see toVariants).
+      // CEL_FIELD skips it; encryption encrypts its metadata and value as bytes.
+      if (fieldCtx != null) {
+        const ruleTags = ctx.rule.tags ?? []
+        if (ruleTags.length === 0 || !disjoint(new Set<string>(ruleTags), fieldCtx.tags)) {
+          return await fieldTransform.transform(ctx, fieldCtx, msg)
+        }
+      }
       return msg
     default:
       if (fieldCtx != null) {
@@ -646,6 +663,102 @@ async function transform(ctx: RuleContext, schema: Type, msg: any, fieldTransfor
           return await fieldTransform.transform(ctx, fieldCtx, msg)
         }
       }
+      return msg
+  }
+}
+
+/**
+ * Whether the schema has domain rules.
+ */
+function hasDomainRules(info: SchemaInfo): boolean {
+  return (info.ruleSet?.domainRules?.length ?? 0) > 0
+}
+
+const variantTypes = new WeakMap<Type, boolean>()
+
+/**
+ * Whether the type has a variant anywhere in it.
+ */
+function hasVariant(schema: Type): boolean {
+  let result = variantTypes.get(schema)
+  if (result == null) {
+    result = containsVariant(schema, new Set<Type>())
+    variantTypes.set(schema, result)
+  }
+  return result
+}
+
+function containsVariant(schema: Type, seen: Set<Type>): boolean {
+  if (seen.has(schema)) {
+    return false
+  }
+  seen.add(schema)
+  switch (schema.typeName) {
+    case 'logical:variant':
+      return true
+    case 'record':
+    case 'error':
+      return (schema as RecordType).fields.some(field => containsVariant(field.type, seen))
+    case 'array':
+      return containsVariant((schema as ArrayType).itemsType, seen)
+    case 'map':
+      return containsVariant((schema as MapType).valuesType, seen)
+    case 'union:unwrapped':
+    case 'union:wrapped':
+      return (schema as UnwrappedUnionType).types.some(type => containsVariant(type, seen))
+    default:
+      return false
+  }
+}
+
+/**
+ * Turns each raw {metadata, value} record of a variant, decoded without the logical type, into
+ * a Variant, which validates it as decoding does.
+ */
+function toVariants(schema: Type, msg: any): any {
+  if (msg == null) {
+    return msg
+  }
+  switch (schema.typeName) {
+    case 'union:unwrapped':
+    case 'union:wrapped': {
+      const [subschema, submsg] = resolveUnion(schema, msg)
+      if (subschema == null) {
+        return msg
+      }
+      const converted = toVariants(subschema, submsg)
+      return schema.typeName === 'union:wrapped' ? {[subschema.branchName!]: converted} : converted
+    }
+    case 'array': {
+      const array = msg as any[]
+      for (let i = 0; i < array.length; i++) {
+        array[i] = toVariants((schema as ArrayType).itemsType, array[i])
+      }
+      return array
+    }
+    case 'map': {
+      const map = msg as { [key: string]: any }
+      for (const key of Object.keys(map)) {
+        const value = toVariants((schema as MapType).valuesType, map[key])
+        if (value !== map[key]) {
+          Object.defineProperty(map, key, { value, writable: true, enumerable: true, configurable: true })
+        }
+      }
+      return map
+    }
+    case 'record':
+    case 'error': {
+      const record = msg as Record<string, any>
+      for (const field of (schema as RecordType).fields) {
+        if (field.name in record) {
+          record[field.name] = toVariants(field.type, record[field.name])
+        }
+      }
+      return record
+    }
+    case 'logical:variant':
+      return msg instanceof Variant ? msg : new Variant(msg.value, msg.metadata)
+    default:
       return msg
   }
 }
