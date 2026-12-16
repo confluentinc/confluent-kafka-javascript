@@ -6,7 +6,7 @@
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
 2. Update transitive dependencies in package-lock.json to fix CVEs (#591)
-3. The promisified consumer's `commitOffsets()`, and the node-rdkafka API's `commitCb()`, now resolve (call back) once the broker has answered, and reject (call back with an error) when the broker rejects the commit or one of its partitions, as documented. Before, the commit was asynchronous in librdkafka: they resolved once the commit was queued, and an error such as an illegal generation during a rebalance was lost (#PR)
+3. The promisified consumer's `commitOffsets()`, and the node-rdkafka API's `commitCb()`, now resolve (call back) once the broker has answered, and reject (call back with an error) when the broker rejects the commit or one of its partitions, as documented. Before, the commit was asynchronous in librdkafka: they resolved once the commit was queued, and an error such as an illegal generation during a rebalance was lost (#598)
 
 # confluent-kafka-javascript 1.11.0
 
