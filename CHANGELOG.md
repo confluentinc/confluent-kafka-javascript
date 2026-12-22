@@ -7,6 +7,13 @@
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
 2. Update transitive dependencies in package-lock.json to fix CVEs (#591)
+3. Map the promisified consumer's `maxBytes` to `fetch.max.bytes` instead of
+   `fetch.message.max.bytes`. The latter is an alias of `max.partition.fetch.bytes`,
+   so `maxBytes` (10 MB by default) silently replaced `maxBytesPerPartition` (1 MB
+   by default), and responses were not limited by `maxBytes` (#511).
+   Note: this lowers the default fetch size from 10 MB to 1 MB per partition, and
+   from 50 MB to 10 MB per response, as documented in the migration guide. Set
+   `maxBytesPerPartition` and `maxBytes` to change them.
 
 # confluent-kafka-javascript 1.11.0
 
