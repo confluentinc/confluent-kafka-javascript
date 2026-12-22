@@ -2,6 +2,7 @@
 
 ## Enhancements
 1. Add prebuilt binaries for Node.js 26 (#566)
+2. Drop support for Node.js 18, 20 and 21, as all have reached end of life.
 
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
