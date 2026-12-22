@@ -6,10 +6,7 @@
 
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
-2. Update transitive dependencies in package-lock.json to fix CVEs (#591)
-
-### Note
-Fetch `@mapbox/node-pre-gyp` (v3.0.0) from GitHub (`github:mapbox/node-pre-gyp#v3.0.0`) instead of npm, as the latest version has not been released to npm. This will be switched back to the npm registry once it is published there.
+2. Fix security vulnerabilities in dependencies. @mapbox/node-pre-gyp is now installed from GitHub instead of the npm registry, because 3.0.0 is not published to npm yet. (#591, #604)
 
 # confluent-kafka-javascript 1.11.0
 
