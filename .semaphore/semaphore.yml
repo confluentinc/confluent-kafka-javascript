@@ -45,7 +45,7 @@ blocks:
       jobs:
         - name: "Build from source and test for musl"
           commands:
-            - .semaphore/docker_run_with_volumes.sh node:18-alpine /v/.semaphore/build-docker-alpine.sh
+            - .semaphore/docker_run_with_volumes.sh node:22-alpine /v/.semaphore/build-docker-alpine.sh
 
   - name: "Linux arm64 (musl): Build and test"
     run:
@@ -61,7 +61,7 @@ blocks:
       jobs:
         - name: "Build from source and test for musl"
           commands:
-              - .semaphore/docker_run_with_volumes.sh node:18-alpine /v/.semaphore/build-docker-alpine.sh
+              - .semaphore/docker_run_with_volumes.sh node:22-alpine /v/.semaphore/build-docker-alpine.sh
 
   - name: "Linux amd64: Build and test"
     run:
@@ -259,8 +259,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -303,8 +301,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -347,8 +343,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -385,8 +379,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -420,8 +412,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -457,8 +447,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -513,8 +501,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18.19.0,108
-                - 20.11.0,115
                 - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
@@ -560,8 +546,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18.19.0,108
-                - 20.11.0,115
                 - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
@@ -614,8 +598,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
                 - 21,120
                 - 22,127
                 - 23,131
@@ -678,7 +660,7 @@ blocks:
       jobs:
         - name: "Typecheck and build"
           commands:
-            - sem-version node 20
+            - sem-version node 22
             - cd tools/logical-types-checker
             - npm install
             - npm run generate
@@ -697,7 +679,7 @@ blocks:
       jobs:
         - name: "Publish npm package"
           commands:
-            - sem-version node 20
+            - sem-version node 22
             - cd tools/logical-types-checker
             - npm install
             - |
