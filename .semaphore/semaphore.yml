@@ -259,7 +259,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -301,7 +300,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -343,7 +341,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -379,7 +376,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -412,7 +408,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -447,7 +442,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
@@ -501,7 +495,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
                 - 24.3.0,137
@@ -546,7 +539,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
                 - 24.3.0,137
@@ -598,7 +590,6 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
