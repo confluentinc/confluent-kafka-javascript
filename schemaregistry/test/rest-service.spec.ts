@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, jest } from '@jest/globals';
-import axios from 'axios';
+import axios, { AxiosError, AxiosResponse } from 'axios';
 import MockAdapter from 'axios-mock-adapter';
 import { RestService, BearerAuthCredentials } from '../rest-service';
 import { RestError } from '../rest-error';
@@ -181,6 +181,108 @@ describe('RestService Error Responses', () => {
     expect(error.status).toBe(503);
     expect(error.errorCode).toBe(50301);
     expect(mock.history.get.length).toBe(maxRetries + 1);
+  });
+});
+
+describe('RestService Retry-After', () => {
+  const url = '/test';
+  let mock: InstanceType<typeof MockAdapter>;
+  let waits: (number | undefined)[];
+
+  beforeEach(() => {
+    mock = new MockAdapter(axios);
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+    // Record the waits instead of waiting
+    waits = [];
+    jest.spyOn(global, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+      waits.push(ms);
+      return setImmediate(callback);
+    }) as unknown as typeof setTimeout);
+  });
+
+  afterEach(() => {
+    mock.reset();
+    jest.restoreAllMocks();
+  });
+
+  function newRestService(baseURLs = ['http://localhost'], axiosDefaults = {}, maxWaitMs?: number) {
+    return new RestService(baseURLs, false, axiosDefaults, undefined, undefined,
+      maxRetries, retriesWaitMs, maxWaitMs);
+  }
+
+  it.each([408, 429, 500, 502, 503, 504])('should replace the backoff on a %d', async (status) => {
+    mock.onGet(url).replyOnce(status, '', { 'retry-after': '1' }).onGet(url).reply(200);
+
+    await newRestService().handleRequest(url, 'GET');
+
+    expect(waits).toEqual([1050]);
+  });
+
+  it.each([undefined, '0', '-5', 'Thu, 01 Jan 2015 00:00:00 GMT'])(
+    'should leave the backoff unchanged when it is %s', async (retryAfter) => {
+      mock.onGet(url).replyOnce(503, '', retryAfter ? { 'retry-after': retryAfter } : {}).onGet(url).reply(200);
+
+      await newRestService().handleRequest(url, 'GET');
+
+      expect(waits).toEqual([0.5 * retriesWaitMs]);
+    });
+
+  it('should be capped by retriesMaxWaitMs, but reported in full on the error', async () => {
+    mock.onGet(url).reply(429, { error_code: 42901, message: 'slow down' }, { 'retry-after': '30' });
+
+    const error = await newRestService(undefined, undefined, 2000).handleRequest(url, 'GET').catch((e) => e);
+
+    expect(waits).toEqual(Array(maxRetries).fill(1900));
+    expect(error).toMatchObject({ status: 429, errorCode: 42901, retryAfterMs: 30000 });
+  });
+
+  it('should be reported on, but not retry, a non-retriable error', async () => {
+    mock.onGet(url).reply(404, '', { 'retry-after': '1' });
+
+    const error = await newRestService().handleRequest(url, 'GET').catch((e) => e);
+
+    expect(waits).toEqual([]);
+    expect(error).toMatchObject({ status: 404, retryAfterMs: 1000 });
+  });
+
+  it('should leave the error unchanged when the response has no headers', async () => {
+    const service = newRestService();
+    const response = { status: 404, data: '' } as AxiosResponse;
+    jest.spyOn(service['client'], 'request')
+      .mockRejectedValue(new AxiosError('stubbed', undefined, undefined, undefined, response));
+
+    const error = await service.handleRequest(url, 'GET').catch((e) => e);
+
+    expect(Object.keys(error)).toEqual(['status', 'errorCode']);
+  });
+
+  it('should not delay the failover to the next URL', async () => {
+    mock.onGet(url).reply((config) =>
+      config.baseURL === 'http://first' ? [429, '', { 'retry-after': '1' }] : [200]);
+
+    await newRestService(['http://first', 'http://second']).handleRequest(url, 'GET');
+
+    expect(waits).toEqual(Array(maxRetries).fill(1050));
+  });
+
+  it.each([{}, { 'axios-retry': { shouldResetTimeout: true } }])(
+    'should not change the request timeout with %j', async (axiosDefaults) => {
+      mock.onGet(url).reply(429, '', { 'retry-after': '1' });
+
+      await expect(newRestService(undefined, { timeout: 500, ...axiosDefaults }).handleRequest(url, 'GET'))
+        .rejects.toThrowError();
+
+      expect(mock.history.get.length).toBe(maxRetries + 1);
+      expect(mock.history.get[maxRetries].timeout).toBeLessThan(501); // 500, give or take rounding
+    });
+
+  it('should not stop the usual backoff from counting toward the timeout', async () => {
+    mock.onGet(url).reply(429);
+
+    await expect(newRestService(undefined, { timeout: 0.4 * retriesWaitMs }).handleRequest(url, 'GET'))
+      .rejects.toThrowError();
+
+    expect(mock.history.get.length).toBe(1);
   });
 });
 
