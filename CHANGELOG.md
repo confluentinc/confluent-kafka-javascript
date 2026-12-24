@@ -7,6 +7,7 @@
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
 2. Update transitive dependencies in package-lock.json to fix CVEs (#591)
+3. Stop retaining produce `opaque` values when no delivery report callback is registered, which leaked Persistent handles (#272)
 
 # confluent-kafka-javascript 1.11.0
 
