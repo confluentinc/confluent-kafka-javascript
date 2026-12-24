@@ -45,7 +45,7 @@ blocks:
       jobs:
         - name: "Build from source and test for musl"
           commands:
-            - .semaphore/docker_run_with_volumes.sh node:18-alpine /v/.semaphore/build-docker-alpine.sh
+            - .semaphore/docker_run_with_volumes.sh node:22-alpine /v/.semaphore/build-docker-alpine.sh
 
   - name: "Linux arm64 (musl): Build and test"
     run:
@@ -61,7 +61,7 @@ blocks:
       jobs:
         - name: "Build from source and test for musl"
           commands:
-              - .semaphore/docker_run_with_volumes.sh node:18-alpine /v/.semaphore/build-docker-alpine.sh
+              - .semaphore/docker_run_with_volumes.sh node:22-alpine /v/.semaphore/build-docker-alpine.sh
 
   - name: "Linux amd64: Build and test"
     run:
@@ -259,17 +259,21 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
             - export ARTIFACT_KEY="confluent-kafka-javascript-${SEMAPHORE_GIT_TAG_NAME}-node-v${NODE_ABI}-${PLATFORM}-${LIBC}-${ARCHITECTURE}.tar.gz"
-            - .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-bullseye /v/.semaphore/build-docker-debian.sh
+            # Node 26's headers need a newer gcc than bullseye has, see build-docker-almalinux.sh.
+            - |
+              if [ "$NODE_ABI" -ge 147 ]; then
+                .semaphore/docker_run_with_volumes.sh -e NODE_VERSION=${NODE_VERSION} almalinux:8 /v/.semaphore/build-docker-almalinux.sh
+              else
+                .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-bullseye /v/.semaphore/build-docker-debian.sh
+              fi
             - ls build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}
             - artifact push workflow "build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}" --destination "releases/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}"
 
@@ -296,17 +300,21 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
             - export ARTIFACT_KEY="confluent-kafka-javascript-${SEMAPHORE_GIT_TAG_NAME}-node-v${NODE_ABI}-${PLATFORM}-${LIBC}-${ARCHITECTURE}.tar.gz"
-            - .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-bullseye /v/.semaphore/build-docker-debian.sh
+            # Node 26's headers need a newer gcc than bullseye has, see build-docker-almalinux.sh.
+            - |
+              if [ "$NODE_ABI" -ge 147 ]; then
+                .semaphore/docker_run_with_volumes.sh -e NODE_VERSION=${NODE_VERSION} almalinux:8 /v/.semaphore/build-docker-almalinux.sh
+              else
+                .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-bullseye /v/.semaphore/build-docker-debian.sh
+              fi
             - ls build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}
             - artifact push workflow "build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}" --destination "releases/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}"
 
@@ -333,12 +341,10 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
@@ -370,12 +376,10 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
@@ -404,12 +408,10 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
@@ -440,12 +442,10 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
@@ -495,12 +495,10 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18.19.0,108
-                - 20.11.0,115
-                - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
                 - 24.3.0,137
+                - 26.3.0,147
           commands:
             - $env:NODE_VERSION = $env:NODE_VERSION_ABI.Split(',')[0]
             - $env:NODE_ABI = $env:NODE_VERSION_ABI.Split(',')[1]
@@ -512,6 +510,10 @@ blocks:
             - $env:ARTIFACT_KEY = "confluent-kafka-javascript-${env:SEMAPHORE_GIT_TAG_NAME}-node-v${env:NODE_ABI}-${env:PLATFORM}-${env:LIBC}-${env:ARCHITECTURE}.tar.gz"
             - echo "$env:ARTIFACT_KEY"
             - npm config delete registry # we have no requirement for internal packages.
+            # Node 26 Windows builds turn on clang thin LTO, and the node-gyp 12 bundled with every
+            # Node 26 release so far passes those flags to MSVC, which fails to link (LNK1117 on
+            # /opt:lldltojobs). Turn it off for the addon, as node-gyp 13 does (nodejs/node-gyp#3331).
+            - if ([int]$env:NODE_ABI -ge 147) { $env:npm_config_enable_thin_lto = "false" }
             - npm ci # node-pre-gyp will fallback to build here, because new tag implies no release yet.
             - npx node-pre-gyp package
             - ls "build/stage/${env:SEMAPHORE_GIT_TAG_NAME}/${env:ARTIFACT_KEY}"
@@ -537,17 +539,21 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18.19.0,108
-                - 20.11.0,115
-                - 21.6.1,120
                 - 22.2.0,127
                 - 23.2.0,131
                 - 24.3.0,137
+                - 26.3.0,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
             - export ARTIFACT_KEY="confluent-kafka-javascript-${SEMAPHORE_GIT_TAG_NAME}-node-v${NODE_ABI}-${PLATFORM}-${LIBC}-${ARCHITECTURE}.tar.gz"
-            - .semaphore/docker_run_with_volumes.sh -e NODE_VERSION=${NODE_VERSION} ubuntu:20.04 /v/.semaphore/build-docker-s390x.sh
+            # Node 26's headers need a newer gcc than ubuntu:20.04 has, see build-docker-almalinux.sh.
+            - |
+              if [ "$NODE_ABI" -ge 147 ]; then
+                .semaphore/docker_run_with_volumes.sh -e NODE_VERSION=${NODE_VERSION} almalinux:8 /v/.semaphore/build-docker-almalinux.sh
+              else
+                .semaphore/docker_run_with_volumes.sh -e NODE_VERSION=${NODE_VERSION} ubuntu:20.04 /v/.semaphore/build-docker-s390x.sh
+              fi
             - ls build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}
             # `artifact push` gives up after ~55s, which is not enough to ride out the
             # intermittent DNS resolution failures seen from this pool. Losing a build
@@ -584,17 +590,21 @@ blocks:
           matrix:
             - env_var: NODE_VERSION_ABI
               values:
-                - 18,108
-                - 20,115
-                - 21,120
                 - 22,127
                 - 23,131
                 - 24,137
+                - 26,147
           commands:
             - export NODE_VERSION=$(echo $NODE_VERSION_ABI | cut -d, -f1)
             - export NODE_ABI=$(echo $NODE_VERSION_ABI | cut -d, -f2)
             - export ARTIFACT_KEY="confluent-kafka-javascript-${SEMAPHORE_GIT_TAG_NAME}-node-v${NODE_ABI}-${PLATFORM}-${LIBC}-${ARCHITECTURE}.tar.gz"
-            - .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-alpine /v/.semaphore/build-docker-alpine.sh
+            # node:26-alpine has no s390x image, so Node 26 comes from Alpine's own package.
+            - |
+              if [ "$NODE_ABI" -ge 147 ]; then
+                .semaphore/docker_run_with_volumes.sh alpine:3.24 /v/.semaphore/build-docker-alpine.sh
+              else
+                .semaphore/docker_run_with_volumes.sh node:${NODE_VERSION}-alpine /v/.semaphore/build-docker-alpine.sh
+              fi
             - ls build/stage/${SEMAPHORE_GIT_TAG_NAME}/${ARTIFACT_KEY}
             # Same DNS-flakiness mitigation as the glibc s390x block: artifact push gives
             # up too fast for this pool's intermittent resolver.
@@ -629,6 +639,52 @@ blocks:
             - artifact pull workflow releases
             - tar -czvf releases.${SEMAPHORE_GIT_TAG_NAME}.tar.gz releases
             - artifact push project "releases.${SEMAPHORE_GIT_TAG_NAME}.tar.gz" --destination "releases/${SEMAPHORE_GIT_TAG_NAME}/releases.${SEMAPHORE_GIT_TAG_NAME}.tar.gz"
+
+  - name: "Logical types checker: Validate"
+    dependencies: []
+    run:
+      when: "change_in(['/tools/logical-types-checker'])"
+    task:
+      agent:
+        machine:
+          type: s1-prod-ubuntu24-04-amd64-1
+      jobs:
+        - name: "Typecheck and build"
+          commands:
+            - sem-version node 22
+            - cd tools/logical-types-checker
+            - npm install
+            - npm run generate
+            - npm run typecheck
+            - npm test
+
+  - name: "Logical types checker: Publish"
+    dependencies:
+      - "Logical types checker: Validate"
+    run:
+      when: "branch = 'master' AND change_in(['/tools/logical-types-checker'])"
+    task:
+      agent:
+        machine:
+          type: s1-prod-ubuntu24-04-amd64-1
+      jobs:
+        - name: "Publish npm package"
+          commands:
+            - sem-version node 22
+            - cd tools/logical-types-checker
+            - npm install
+            - |
+              REGISTRY="https://confluent-519856050701.d.codeartifact.us-west-2.amazonaws.com/npm/npm-internal/"
+              echo "//confluent-519856050701.d.codeartifact.us-west-2.amazonaws.com/npm/npm-internal/:_authToken=${CODEARTIFACT_AUTH_TOKEN}" >> ~/.npmrc
+              echo "@cflt-internal:registry=${REGISTRY}" >> ~/.npmrc
+              npm config get @cflt-internal:registry
+              PKG=$(node -p "require('./package.json').name")
+              VER=$(node -p "require('./package.json').version")
+              if npm view "$PKG@$VER" version --registry="$REGISTRY" >/dev/null 2>&1; then
+                echo "$PKG@$VER already published, skipping"
+              else
+                npm publish --registry="$REGISTRY"
+              fi
 
 after_pipeline:
   task:

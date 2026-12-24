@@ -31,18 +31,18 @@ The following configurations are supported:
 
 * Linux (x64 and arm64) - we support both musl and glibc based distributions:
 
-| Distribution                              | Supported Node Versions |
-| ----------------------------------------- | ----------------------- |
-| Debian Bullseye/Ubuntu 20.04              | 18, 20, 21, 22, 23, 24  |
-| Debian Bookworm/Ubuntu 22.04              | 18, 20, 21, 22, 23, 24  |
-| Alpine Linux 3.20+                        | 18, 20, 21, 22, 23, 24  |
-| AlmaLinux 9/Rocky Linux 9/CentOS Stream 9 | 18, 20, 21, 22, 23, 24  |
+| Distribution                              | Supported Node Versions    |
+| ----------------------------------------- | -------------------------- |
+| Debian Bullseye/Ubuntu 20.04              | 22, 23, 24, 26             |
+| Debian Bookworm/Ubuntu 22.04              | 22, 23, 24, 26             |
+| Alpine Linux 3.20+                        | 22, 23, 24, 26             |
+| AlmaLinux 9/Rocky Linux 9/CentOS Stream 9 | 22, 23, 24, 26             |
 
 Other distributions will probably work given a modern version of gcc/glibc, but we don't test the pre-built binaries with them.
 
-* Linux (s390x/IBM Z) - glibc and musl based distributions, Node versions 18, 20, 21, 22, 23 and 24. The pre-built binaries are tested on Ubuntu 20.04, 22.04, 24.04 and 26.04, Debian Trixie, Alpine Linux, and AlmaLinux 9/Rocky Linux 9/CentOS Stream 9.
-* macOS - arm64/m1. macOS (Intel) is supported on a best-effort basis. Node versions 18, 20, 21, 22, 23 and 24 are supported.
-* Windows - x64. Node versions 18, 20, 21, 22, 23 and 24 are supported.
+* Linux (s390x/IBM Z) - glibc and musl based distributions, Node versions 22, 23, 24 and 26. The pre-built binaries are tested on Ubuntu 20.04, 22.04, 24.04 and 26.04, Debian Trixie, Alpine Linux (Node 26 is tested with Alpine's `nodejs-current` package), and AlmaLinux 9/Rocky Linux 9/CentOS Stream 9.
+* macOS - arm64/m1. macOS (Intel) is supported on a best-effort basis. Node versions 22, 23, 24 and 26 are supported.
+* Windows - x64. Node versions 22, 23, 24 and 26 are supported.
 
 > [!WARNING]
 > Pre-built binary support will be dropped after the EOL of the node version or the OS.
@@ -53,7 +53,7 @@ Installation on any of these platforms is meant to be seamless, without any C/C+
 npm install @confluentinc/kafka-javascript
 ```
 
-In case your system configuration is not within the supported ones, check the detailed [installation instructions](./INTRODUCTION.md#Installation-Instructions) for more information.
+In case your system configuration is not within the supported ones, check the detailed [installation instructions](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/INTRODUCTION.md#installation-instructions) for more information.
 
 Yarn and pnpm support is experimental.
 
@@ -119,20 +119,20 @@ producerStart();
 
 The Schema Registry serde integration (the `js.*.serializer.builder` and `js.*.deserializer.builder` properties) and `clusterId()` are experimental and may change in future releases.
 
-For an Avro example that also consumes and deserializes, see [sr.js](examples/kafkajs/sr.js).
+For an Avro example that also consumes and deserializes, see [sr.js](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/examples/kafkajs/sr.js).
 
 There are two variants of the API offered by this library. A promisified API and a callback-based API.
 
-1. If you're starting afresh, you should use the [promisified API](INTRODUCTION.md#promisified-api).
-2. If you're migrating from `kafkajs`, you can use the [migration guide](MIGRATION.md#kafkajs) to get started quickly.
-3. If you're migrating from `node-rdkafka`, you can use the [migration guide](MIGRATION.md#node-rdkafka).
+1. If you're starting afresh, you should use the [promisified API](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/INTRODUCTION.md#promisified-api).
+2. If you're migrating from `kafkajs`, you can use the [migration guide](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md#kafkajs) to get started quickly.
+3. If you're migrating from `node-rdkafka`, you can use the [migration guide](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md#node-rdkafka).
 
-An in-depth reference may be found at [INTRODUCTION.md](INTRODUCTION.md).
+An in-depth reference may be found at [INTRODUCTION.md](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/INTRODUCTION.md).
 
 ## Contributing
 
 Bug reports and feedback is appreciated in the form of Github Issues.
-For guidelines on contributing please see [CONTRIBUTING.md](CONTRIBUTING.md)
+For guidelines on contributing please see [CONTRIBUTING.md](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/CONTRIBUTING.md)
 
 ## Librdkafka Version
 
