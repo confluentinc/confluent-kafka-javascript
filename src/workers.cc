@@ -1100,8 +1100,11 @@ void KafkaConsumerCommitted::HandleErrorCallback() {
 
 /**
  * @brief KafkaConsumer commit offsets with a callback function.
- * 
- * The first callback argument is the commit error, or null on success.
+ *
+ * The commit is synchronous, on the worker thread: the callback is called
+ * once the broker has answered. The first callback argument is the commit
+ * error (also the error of the first partition the broker rejected), or null
+ * on success.
  *
  * @see RdKafka::KafkaConsumer::commitSync
  */
@@ -1121,12 +1124,23 @@ KafkaConsumerCommitCb::~KafkaConsumerCommitCb() {
 void KafkaConsumerCommitCb::Execute() {
   Baton b = Baton(NULL);
   if (m_topic_partitions.has_value()) {
-    b = m_consumer->Commit(m_topic_partitions.value());
+    b = m_consumer->CommitSync(m_topic_partitions.value());
   } else {
-    b = m_consumer->Commit();
+    b = m_consumer->CommitSync();
   }
   if (b.err() != RdKafka::ERR_NO_ERROR) {
     SetErrorBaton(b);
+    return;
+  }
+  // The broker can reject single partitions of an accepted request (e.g. an
+  // illegal generation during a rebalance): report the first one.
+  if (m_topic_partitions.has_value()) {
+    for (auto *toppar : m_topic_partitions.value()) {
+      if (toppar->err() != RdKafka::ERR_NO_ERROR) {
+        SetErrorBaton(Baton(toppar->err()));
+        return;
+      }
+    }
   }
 }
 
