@@ -7,6 +7,7 @@
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
 2. Update transitive dependencies in package-lock.json to fix CVEs (#591)
+3. With `partitionsConsumedConcurrently` > 1, a worker that finds no partition to process in the message cache now fetches unless the cache is full, instead of waiting for another worker. Before, while one worker processed a message, the messages of all other partitions waited until it was done, and after a rebalance a worker could wait without fetching at all (#476) (#599)
 
 # confluent-kafka-javascript 1.11.0
 
