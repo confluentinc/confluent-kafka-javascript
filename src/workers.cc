@@ -930,6 +930,9 @@ void KafkaConsumerConsumeNum::HandleOKCallback() {
     int eofEventsArrayIndex = -1;
     for (std::vector<RdKafka::Message*>::iterator it = m_messages.begin();
         it != m_messages.end(); ++it) {
+      // Release each message's handles as we go: every handle still open is
+      // scanned by each garbage collection that runs during this loop.
+      Nan::HandleScope message_scope;
       RdKafka::Message* message = *it;
 
       switch (message->err()) {
