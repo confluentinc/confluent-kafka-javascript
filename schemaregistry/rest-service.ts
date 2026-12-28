@@ -1,7 +1,7 @@
 import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse, CreateAxiosDefaults } from 'axios';
 import { RestError } from './rest-error';
 import axiosRetry from "axios-retry";
-import { fullJitter, isRetriable, isSuccess } from './retry-helper';
+import { fullJitter, isRetriable, isSuccess, parseRetryAfter, retryAfterDelay } from './retry-helper';
 import { version } from './package.json';
 import {
   _BearerTokenProvider as BearerTokenProvider,
@@ -59,6 +59,7 @@ export interface ClientConfig {
   bearerAuthCredentials?: BearerAuthCredentials,
   maxRetries?: number,
   retriesWaitMs?: number,
+  // Also caps a wait requested by a Retry-After header
   retriesMaxWaitMs?: number,
 }
 
@@ -78,6 +79,10 @@ const NON_RETRIABLE_AXIOS_CODES = new Set<string>([
 // Error code reported when the response body does not carry one.
 const UNKNOWN_ERROR_CODE = -1;
 
+function retryAfterFrom(error: AxiosError): number | undefined {
+  return parseRetryAfter(error.response?.headers?.['retry-after']);
+}
+
 /**
  * Convert an error response into a RestError, so that the HTTP status is always
  * available to callers - code that treats a 404 as "not registered yet", for
@@ -87,13 +92,14 @@ const UNKNOWN_ERROR_CODE = -1;
  */
 function toRestError(error: AxiosError): RestError {
   const { status, data } = error.response!;
+  const retryAfterMs = retryAfterFrom(error);
   if (data !== null && typeof data === 'object') {
     const { error_code: errorCode, message } = data as { error_code?: number, message?: string };
     if (errorCode !== undefined && message !== undefined) {
-      return new RestError(message, status, errorCode);
+      return new RestError(message, status, errorCode, retryAfterMs);
     }
   }
-  return new RestError(`Unknown error: ${error.message}`, status, UNKNOWN_ERROR_CODE);
+  return new RestError(`Unknown error: ${error.message}`, status, UNKNOWN_ERROR_CODE, retryAfterMs);
 }
 
 export class RestService {
@@ -113,8 +119,20 @@ export class RestService {
     this.client = axios.create(axiosDefaults);
     axiosRetry(this.client, {
       retries: maxRetries ?? 3,
-      retryDelay: (retryCount) => {
-        return fullJitter(retriesWaitMs ?? 1000, retriesMaxWaitMs ?? 20000, retryCount - 1)
+      retryDelay: (retryCount, error) => {
+        const retryAfterMs = retryAfterFrom(error);
+        // Zero or a past date would retry at once, so back off as usual
+        if (retryAfterMs === undefined || retryAfterMs < 1) {
+          return fullJitter(retriesWaitMs ?? 1000, retriesMaxWaitMs ?? 20000, retryCount - 1)
+        }
+        const delay = retryAfterDelay(retryAfterMs, retriesMaxWaitMs ?? 20000);
+        // axios-retry deducts the time since lastRequestTime and the delay from the
+        // timeout. Move lastRequestTime so that this delay doesn't count.
+        const retryState = error.config?.['axios-retry'];
+        if (retryState?.lastRequestTime) {
+          retryState.lastRequestTime += delay;
+        }
+        return delay;
       },
       retryCondition: (error) => {
         // Only retry Axios errors; anything else (e.g. thrown from an
