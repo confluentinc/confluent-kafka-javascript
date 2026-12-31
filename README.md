@@ -156,7 +156,7 @@ For guidelines on contributing please see [CONTRIBUTING.md](https://github.com/c
 | 1.10.1                 | 2.15.1     |
 | 1.11.0                 | 2.16.0     |
 | 1.11.1                 | 2.16.0     |
-| 1.12.0-rc2             | 2.17.0-RC2 |
+| 1.12.0-rc3             | 2.17.0-RC3 |
 
 This mapping is applicable if you're using a pre-built binary. Otherwise, you can check the librdkafka version with the following command:
 
