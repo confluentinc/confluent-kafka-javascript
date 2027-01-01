@@ -1,11 +1,12 @@
-# Unreleased
+# confluent-kafka-javascript 1.12.0 (RC3)
 
 ## Enhancements
-1. Drop support for Node.js 18, 20 and 21, as all have reached end of life.
+1. References librdkafka v2.17.0-RC3. Refer to the [librdkafka v2.17.0-RC3 release notes](https://github.com/confluentinc/librdkafka/releases/tag/v2.17.0-RC3) for more information.
+2. Drop support for Node.js 18, 20 and 21, as all have reached end of life.
 
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
-2. Fix security vulnerabilities in dependencies. @mapbox/node-pre-gyp is now installed from GitHub instead of the npm registry, because 3.0.0 is not published to npm yet. (#591, #604)
+2. Fix security vulnerabilities in dependencies. @mapbox/node-pre-gyp is now installed from GitHub instead of the npm registry, because 3.0.0 is not published to npm yet. (#591, #604, #613)
 
 # confluent-kafka-javascript 1.11.1
 
