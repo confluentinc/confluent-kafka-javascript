@@ -1,6 +1,14 @@
 {
   "variables": {
     "CKJS_LINKING%": "<!(node ../util/get-env.js CKJS_LINKING static)",
+    "librdkafka_config_header": "librdkafka/config.h",
+    "conditions": [
+      ['GENERATOR=="make"', {
+        # GYP prefixes relative action inputs with $(srcdir). Use it for
+        # the output too so both rules refer to the same Make target.
+        "librdkafka_config_header": "$(srcdir)/deps/librdkafka/config.h",
+      }],
+    ],
   },
   'targets': [
     {
@@ -17,7 +25,7 @@
                 "action_name": "configure",
                 "inputs": [],
                 "outputs": [
-                  "librdkafka/config.h",
+                  "<(librdkafka_config_header)",
                 ],
                 "action": [
                   "node", "../util/configure"
@@ -26,7 +34,7 @@
               {
                 "action_name": "build_dependencies",
                 "inputs": [
-                  "librdkafka/config.h",
+                  "<(librdkafka_config_header)",
                 ],
                 "outputs": [
                   "deps/librdkafka/src/librdkafka.so",
