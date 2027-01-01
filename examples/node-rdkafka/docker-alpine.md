@@ -25,6 +25,6 @@ RUN mkdir -p /usr/local/app
 WORKDIR /usr/local/app
 
 # Install confluent-kafka-javascript
-RUN npm install confluent-kafka-javascript
+RUN npm install @confluentinc/kafka-javascript
 # Copy package.json first to check if an npm install is needed
 ```
