@@ -294,5 +294,51 @@ module.exports = {
       });
 
     },
+
+    'unsubscribes on close if the consumer is a dynamic member': function (next) {
+      var unsubscribed = 0;
+      fakeClient.globalConfig = { 'group.id': 'group' };
+      fakeClient.unsubscribe = function () {
+        unsubscribed++;
+        this.emit('unsubscribed');
+      };
+      var stream = new KafkaConsumerStream(fakeClient, {
+        topics: 'topic'
+      });
+      stream.once('readable', function () {
+        stream.close(function () {
+          t.equal(unsubscribed, 1);
+          next();
+        });
+      });
+    },
+
+    'does not unsubscribe on close if the consumer is a static member': function (next) {
+      var ended = false;
+      fakeClient.globalConfig = {
+        'group.id': 'group',
+        'group.instance.id': 'instance'
+      };
+      fakeClient.unsubscribe = function () {
+        t.fail('a static member should not unsubscribe on close');
+      };
+      fakeClient.consume = function () {};
+      fakeClient.disconnect = function (cb) {
+        setTimeout(cb, 10);
+      };
+      var stream = new KafkaConsumerStream(fakeClient, {
+        topics: 'topic'
+      });
+      stream.on('data', function () {});
+      stream.once('end', function () {
+        ended = true;
+      });
+      setImmediate(function () {
+        stream.close(function () {
+          t.equal(ended, true, 'the stream should have ended');
+          next();
+        });
+      });
+    },
   }
 };

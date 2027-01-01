@@ -6,6 +6,7 @@
 ## Fixes
 1. Reject `max.poll.interval.ms` above 12 hours in the promisified consumer with a clear `ERR__INVALID_ARG` error, as the value is doubled before being passed to librdkafka (#574)
 2. Fix security vulnerabilities in dependencies. @mapbox/node-pre-gyp is now installed from GitHub instead of the npm registry, because 3.0.0 is not published to npm yet. (#591, #604)
+3. `KafkaConsumerStream` no longer unsubscribes when it's closed if the consumer is a static member (`group.instance.id` is set). Whether the member left the group depended on timing, now it always stays until it's back or its session times out, as per KIP-345. (#601)
 
 # confluent-kafka-javascript 1.11.1
 

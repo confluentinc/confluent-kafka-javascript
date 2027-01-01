@@ -130,3 +130,46 @@ describe('Consumer group/Producer', function() {
   });
 
 });
+
+describe('KafkaConsumerStream with static membership', function() {
+  var admin, stream;
+
+  beforeEach(function() {
+    admin = Kafka.AdminClient.create({ 'metadata.broker.list': kafkaBrokerList });
+  });
+
+  afterEach(function() {
+    admin.disconnect();
+  });
+
+  ['range', 'cooperative-sticky'].forEach(function(strategy) {
+    it('should stay in the group when closed, with ' + strategy, function(done) {
+      var grp = 'kafka-mocha-grp-' + crypto.randomBytes(20).toString('hex');
+
+      stream = Kafka.KafkaConsumer.createReadStream({
+        'metadata.broker.list': kafkaBrokerList,
+        'group.id': grp,
+        'group.instance.id': 'instance',
+        'partition.assignment.strategy': strategy,
+        'rebalance_cb': true
+      }, {}, { topics: 'test', waitInterval: 0 });
+      stream.on('error', done);
+      stream.on('data', function() {});
+
+      stream.consumer.once('rebalance', function() {
+        // Let the assignment complete first.
+        setTimeout(function() {
+          stream.close(function() {
+            admin.describeGroups([grp], { timeout: 5000 }, function(err, res) {
+              t.ifError(err);
+              t.deepStrictEqual(res.groups[0].members.map(function(member) {
+                return member.groupInstanceId;
+              }), ['instance']);
+              done();
+            });
+          });
+        }, 1000);
+      });
+    });
+  });
+});
