@@ -89,6 +89,26 @@ describe('Consumer commit', () => {
         expect(msgCount).toEqual(30);
     });
 
+    it('should resolve once the broker has committed, and reject a commit the broker rejects', async () => {
+        await producer.connect();
+        await producer.send({ topic: topicName, messages: [{ value: 'one', partition: 0 }] });
+        await producer.flush();
+
+        let msgCount = 0;
+        await consumer.connect();
+        await consumer.subscribe({ topic: topicName });
+        await consumer.run({ eachMessage: async () => { msgCount++; } });
+        await waitFor(() => msgCount >= 1, () => null, { delay: 100 });
+
+        /* Resolved only after the broker's answer: the committed offset is visible at once. */
+        await consumer.commitOffsets([{ topic: topicName, partition: 0, offset: '1' }]);
+        const committed = await consumer.committed([{ topic: topicName, partition: 0 }], 5000);
+        expect(committed).toEqual([expect.objectContaining({ topic: topicName, partition: 0, offset: '1' })]);
+
+        /* The broker rejects a commit for a partition the topic does not have. */
+        await expect(consumer.commitOffsets([{ topic: topicName, partition: 7, offset: '1' }])).rejects.toThrow();
+    });
+
     it('should commit offsets with metadata', async () => {
         /* Evenly distribute 30 messages across 3 partitions */
         let i = 0;
